@@ -34,16 +34,36 @@
 ### SSH 連線與主機設定（Kindle / Kobo）
 
 1. **建立免密碼 SSH 別名**：於本機 `~/.ssh/config` 設定主機別名（例如 `kindle-usb`、`kindle`、`kobo`、`kobo-clara2e`），MUI 後台「電子紙裝置」分頁會自動讀取 `~/.ssh/config` 作為輸入建議，且每台裝置可分別設定 USB 與 Wi-Fi 兩組連線位址。
-2. **安全白名單**：預設允許自由輸入通過安全字元檢查的 SSH alias／IP；若部署於共用區網，建議於 `.env` 設定 `EINK_ALLOWED_HOSTS` 限定允許的主機，或以 `EINK_CONTROL_ENABLED=false` 全面停用 SSH 控制端點。
-3. **裝置端 `FBInk`**：
-   - **Kindle**：需越獄並安裝支援影像繪製之 `FBInk`（預設路徑 `/var/local/kmc/kindlehf/bin/fbink`，可在裝置設定調整）。
-   - **Kobo**：
-     - 需安裝完整版 **`FBInk`（`Image=Yes`）**（注意：KFMon 內建版本為 `Image=No` 精簡版，無法直接繪製 PNG）。
-     - 若使用 Kobo 原生 `.kobo/ssh-enabled` 開啟 SSH，系統預設的 `/etc/ssh/initial_ssh_setup.sh` 會忽略非互動式遠端指令 `$SSH_ORIGINAL_COMMAND`；請於該檔末端補上：
+   - **Kobo 原生 SSH（`.kobo/ssh-enabled`）注意事項**：
+     - 預設 `HOME=/`，免密碼公鑰路徑為 `/.ssh/authorized_keys`。
+     - 系統預設的 `/etc/ssh/initial_ssh_setup.sh` 結尾寫死 `exec /bin/sh`，會忽略非互動式遠端指令 `$SSH_ORIGINAL_COMMAND`（導致自動化推圖、環境檢測與 `ssh kobo '<cmd>'` 失敗）。請先以互動式 SSH 登入 Kobo 編輯 `/etc/ssh/initial_ssh_setup.sh`，將以下指令轉發判斷**插入在最後一行 `exec /bin/sh` 之前**（切勿貼在 `exec /bin/sh` 之後，否則永遠不會被執行）：
        ```sh
        if [ -n "$SSH_ORIGINAL_COMMAND" ]; then
          exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
        fi
+       exec /bin/sh
+       ```
+     - 修改後無需更動 `sshd_config` 或重啟 `sshd`，於本機執行 `ssh kobo 'echo OK'` 若回傳 `OK` 即表示設定成功。
+2. **安全白名單**：預設允許自由輸入通過安全字元檢查的 SSH alias／IP；若部署於共用區網，建議於 `.env` 設定 `EINK_ALLOWED_HOSTS` 限定允許的主機，或以 `EINK_CONTROL_ENABLED=false` 全面停用 SSH 控制端點。
+3. **裝置端 `FBInk`（需完整版 `Image=Yes`）**：
+   - **Kindle**：需越獄並安裝支援影像繪製之 `FBInk`（預設路徑 `/var/local/kmc/kindlehf/bin/fbink`，可在裝置設定調整）。
+   - **Kobo**：
+     - 需安裝 NiLuJe 官方完整版 **`FBInk`（`Image=Yes`）** 至 `/usr/bin/fbink`（注意：KFMon 內建版本為 `Image=No` 精簡版，僅支援文字、無法直接繪製 PNG）。
+     - **取得套件**：前往 [MobileRead FBInk Kobo 官方討論串](https://www.mobileread.com/forums/showthread.php?t=299110) 下載預編譯封裝 `FBInk-v*.zip`（內含 `KoboRoot.tgz`，會將主程式與 `libfbink.so.1` 安裝至 `/usr/local/fbink/` 並建立 `/usr/bin/fbink` 軟連結；或安裝同樣內含完整版 FBInk 的 [NiLuJe KoboStuff](https://www.mobileread.com/forums/showthread.php?t=225030)）。
+     - **安裝方式（擇一）**：
+       - **方式 A（透過 USB，Kobo 原廠更新流程）**：於本機解壓縮 `FBInk-v*.zip` 取得 `KoboRoot.tgz`，將 Kobo 接上 USB 並把 `KoboRoot.tgz` 複製至裝置儲存空間的 `.kobo/KoboRoot.tgz`，安全退出並拔除 USB 後，裝置會自動套用更新並重開機。
+       - **方式 B（透過 SSH，需先完成上方 `initial_ssh_setup.sh` 設定）**：於本機解壓出 `KoboRoot.tgz` 後執行：
+         ```sh
+         # 選項 1：直接解壓至 Kobo 根目錄（免重開機立即生效）
+         ssh kobo 'tar -xzf - -C /' < KoboRoot.tgz
+
+         # 選項 2：放進 .kobo/ 交由原廠開機流程套用（套用後會自動刪除該檔）
+         ssh kobo 'cat > /mnt/onboard/.kobo/KoboRoot.tgz && sync && reboot' < KoboRoot.tgz
+         ```
+     - **驗證是否為完整版**：
+       ```sh
+       ssh kobo '/usr/bin/fbink --help 2>&1 | grep -iE "^FBInk|--image|Image="'
+       # 預期看到版本列且包含 --image / Image=Yes（若無 --image 或顯示 Image=No 代表仍為精簡版）
        ```
 
 ---

@@ -1103,7 +1103,7 @@ export class StandaloneDeployService {
             : `SSH 已連線至「${ctx.host}」，但未收到預期的探測輸出。`,
         remediation:
           paths.platform === 'kobo'
-            ? '請檢查裝置端 /etc/ssh/initial_ssh_setup.sh 是否在末端補上「if [ -n "$SSH_ORIGINAL_COMMAND" ]; then exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"; fi」。'
+            ? '請檢查裝置端 /etc/ssh/initial_ssh_setup.sh 是否在最後一行「exec /bin/sh」之前補上「if [ -n "$SSH_ORIGINAL_COMMAND" ]; then exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"; fi」。'
             : '請確認 Kindle SSH 服務（Dropbear）允許執行遠端 shell 指令且帳號為 root。',
       });
     } else {
