@@ -25,21 +25,44 @@ export interface RenderedKindlePng {
   deviceLabel: string;
 }
 
-const KNOWN_CJK_FONT_CANDIDATES = [
-  // macOS 傳統路徑
-  '/System/Library/Fonts/PingFang.ttc',
-  '/System/Library/Fonts/STHeiti Medium.ttc',
-  '/System/Library/Fonts/STHeiti Light.ttc',
-  '/System/Library/Fonts/Hiragino Sans GB.ttc',
-  // Linux / Docker / Raspberry Pi 常見 Noto Sans CJK 路徑
-  '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
-  '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
-  '/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',
-  '/usr/share/fonts/truetype/noto/NotoSansTC-Regular.ttf',
-  '/usr/share/fonts/truetype/noto/NotoSansTC-Bold.ttf',
-] as const;
+const KNOWN_CJK_FONT_FAMILIES: readonly (readonly string[])[] = [
+  // macOS 傳統路徑（單一 .ttc 已含多字重）
+  ['/System/Library/Fonts/PingFang.ttc'],
+  ['/System/Library/Fonts/STHeiti Medium.ttc', '/System/Library/Fonts/STHeiti Light.ttc'],
+  ['/System/Library/Fonts/Hiragino Sans GB.ttc'],
+  // Debian / Ubuntu / Raspberry Pi OS（fonts-noto-cjk / fonts-noto-cjk-extra 分字重存放於獨立 .ttc）
+  [
+    '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+    '/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc',
+    '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
+  ],
+  // Arch / Alpine / Fedora 常見 Noto Sans CJK 路徑
+  [
+    '/usr/share/fonts/noto-cjk/NotoSansCJK-Regular.ttc',
+    '/usr/share/fonts/noto-cjk/NotoSansCJK-Medium.ttc',
+    '/usr/share/fonts/noto-cjk/NotoSansCJK-Bold.ttc',
+  ],
+  // 獨立 TTF 字重檔
+  [
+    '/usr/share/fonts/truetype/noto/NotoSansTC-Regular.ttf',
+    '/usr/share/fonts/truetype/noto/NotoSansTC-Medium.ttf',
+    '/usr/share/fonts/truetype/noto/NotoSansTC-Bold.ttf',
+  ],
+];
 
 let cachedDefaultFontFiles: string[] | null = null;
+
+export function selectDefaultFontFiles(
+  fileExists: (filePath: string) => boolean = existsSync,
+): string[] {
+  for (const familyFiles of KNOWN_CJK_FONT_FAMILIES) {
+    const matched = familyFiles.filter((filePath) => fileExists(filePath));
+    if (matched.length > 0) {
+      return matched;
+    }
+  }
+  return [];
+}
 
 function findMacOsAssetPingFang(): string | null {
   const assetsRoot = '/System/Library/AssetsV2';
@@ -71,28 +94,16 @@ function discoverDefaultFontFiles(): string[] {
     return cachedDefaultFontFiles;
   }
 
-  const found: string[] = [];
-
   // 優先使用 macOS 原生 PingFang.ttc（支援繁體中文與多字重）
   const assetPingFang = findMacOsAssetPingFang();
   if (assetPingFang) {
-    found.push(assetPingFang);
-    cachedDefaultFontFiles = found;
-    return found;
+    cachedDefaultFontFiles = [assetPingFang];
+    return cachedDefaultFontFiles;
   }
 
-  for (const candidate of KNOWN_CJK_FONT_CANDIDATES) {
-    if (existsSync(candidate)) {
-      found.push(candidate);
-      // 拿到一套完整 .ttc 就足夠，避免載入過多大型字型拖慢渲染
-      if (candidate.endsWith('.ttc')) {
-        break;
-      }
-    }
-  }
-
-  cachedDefaultFontFiles = found;
-  return found;
+  // 依字型家族群組探索，確保 Linux 的 Regular.ttc + Bold.ttc 多字重檔案會同時載入
+  cachedDefaultFontFiles = selectDefaultFontFiles(existsSync);
+  return cachedDefaultFontFiles;
 }
 
 function resolveEnvFontFiles(envVarName = 'KINDLE_FONT_PATH'): string[] {

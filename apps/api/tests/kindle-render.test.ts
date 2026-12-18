@@ -18,6 +18,7 @@ import {
   renderEinkWeatherSvg,
   renderKindleWeatherPng,
   renderKindleWeatherSvg,
+  selectDefaultFontFiles,
 } from '../src/render/index.js';
 
 const PNG_SIGNATURE = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
@@ -712,4 +713,35 @@ describe('Multi-resolution E-Ink render endpoints (/api/render/profiles & /api/r
 
     db.close();
   }, 20_000);
+
+  it('selects all weight files in Linux Noto Sans CJK font family (Regular + Bold)', () => {
+    const linuxFonts = new Set([
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
+    ]);
+    expect(selectDefaultFontFiles((p) => linuxFonts.has(p))).toEqual([
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
+    ]);
+
+    const linuxWithExtra = new Set([
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc',
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
+      '/usr/share/fonts/truetype/noto/NotoSansTC-Regular.ttf',
+    ]);
+    expect(selectDefaultFontFiles((p) => linuxWithExtra.has(p))).toEqual([
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc',
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Medium.ttc',
+      '/usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc',
+    ]);
+
+    const macFonts = new Set([
+      '/System/Library/Fonts/PingFang.ttc',
+      '/System/Library/Fonts/STHeiti Medium.ttc',
+    ]);
+    expect(selectDefaultFontFiles((p) => macFonts.has(p))).toEqual([
+      '/System/Library/Fonts/PingFang.ttc',
+    ]);
+  });
 });

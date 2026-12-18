@@ -610,7 +610,7 @@ function buildDeviceFooterLabel(
 
   if (footer.batteryLevel !== undefined) {
     const battText = footer.isCharging
-      ? `電量 ${Math.round(footer.batteryLevel)}%⚡`
+      ? `電量 ${Math.round(footer.batteryLevel)}%（充電中）`
       : `電量 ${Math.round(footer.batteryLevel)}%`;
     tokens.push(battText);
   }

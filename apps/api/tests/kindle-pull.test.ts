@@ -428,6 +428,7 @@ describe('Kindle wireless Pull mode (schedule, script, state machine, SVG footer
         isCharging: true,
       },
     });
-    expect(portraitStopping.svg).toContain('無線 Pull（待停止） · 電量 88%⚡');
+    expect(portraitStopping.svg).toContain('無線 Pull（待停止） · 電量 88%（充電中）');
+    expect(portraitStopping.svg).not.toContain('⚡');
   });
 });
