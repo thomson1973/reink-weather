@@ -271,6 +271,9 @@ sudo npm install -g /tmp/reink-weather-*.tgz
 rm -f /tmp/reink-weather-*.tgz
 sudo systemctl restart reink-weather
 journalctl -u reink-weather -n 20 --no-pager
+
+# （或直接從開發機一行遠端執行：因遠端 sudo 需互動輸入密碼，請務必加上 -t 分配 TTY）
+ssh -t <rpi-alias> 'sudo npm install -g /tmp/reink-weather-*.tgz && rm -f /tmp/reink-weather-*.tgz && sudo systemctl restart reink-weather'
 ```
 
 > 若日後進入高頻密集開發測試期，亦可切換為 `rsync` + `pnpm install --prod` 部署模式，詳見 [部署指引與參考](./deployment-and-reference.md#linux樹莓派部署指引)。
