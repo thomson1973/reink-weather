@@ -19,6 +19,7 @@ export {
 export {
   renderKindleWeatherPng,
   renderKindleWeatherPng as renderEinkWeatherPng,
+  selectDefaultFontFiles,
   type KindlePngRenderOptions,
   type KindlePngRenderOptions as EinkPngRenderOptions,
   type RenderedKindlePng,

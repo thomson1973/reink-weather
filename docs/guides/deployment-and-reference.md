@@ -47,7 +47,7 @@ pnpm start
 
 ### Linux／樹莓派部署指引
 
-> 註：以下為標準 Node.js 24 單機部署流程；針對樹莓派之 `systemd` 與 Docker Compose 範本預計於後續版本補齊。
+> 註：若採用全域 `npm install -g reink-weather` + `systemd` 非 `root` 常駐部署（含 Kindle Wi-Fi SSH 串接與日常更新維護 SOP），請直接參閱實機演練整理之 **[樹莓派部署與維護 Runbook](./raspberry-pi-runbook.md)**。以下為從原始碼建置或 `rsync` 同步的部署方式（Docker Compose 範本預計於後續版本補齊）。
 
 1. **方式一：於目標主機直接建置（最單純）**
    ```bash

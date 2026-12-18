@@ -47,13 +47,14 @@
 ### 裝置端（Kobo）
 1. 先於原廠介面連上目標 Wi-Fi 並確認可上網。
 2. 開啟 root 免密碼 SSH，並於本機 `~/.ssh/config` 設定別名（例如 `kobo`）。
-3. 若使用 Kobo 原生 `.kobo/ssh-enabled`，請確認 `/etc/ssh/initial_ssh_setup.sh` 末端已補上指令轉發（否則非互動 SSH 指令會被攔截）：
+3. 若使用 Kobo 原生 `.kobo/ssh-enabled`，請確認 `/etc/ssh/initial_ssh_setup.sh` 已於**最後一行 `exec /bin/sh` 之前**補上指令轉發（否則非互動 SSH 指令會被攔截）：
    ```sh
    if [ -n "$SSH_ORIGINAL_COMMAND" ]; then
      exec /bin/sh -c "$SSH_ORIGINAL_COMMAND"
    fi
+   exec /bin/sh
    ```
-4. 安裝完整版 **`FBInk`（`Image=Yes`）** 於 `/usr/bin/fbink`（KFMon 內建之 `Image=No` 精簡版無法繪製 PNG）。
+4. 安裝完整版 **`FBInk`（`Image=Yes`）** 於 `/usr/bin/fbink`（KFMon 內建之 `Image=No` 精簡版無法繪製 PNG；取得、安裝與驗證指令見 [電子紙裝置指南](./eink-devices.md)）。
 
 ### 本機端（交叉編譯 ARMv7 執行檔）
 `devices/eink-standalone` 採 100% 純 Rust 相依鏈（`ureq` + `rustls` + `webpki-roots` + `resvg`），可於 macOS／Linux **免 Docker、免外部 C 交叉編譯器**直接以 `rust-lld` 靜態編譯：

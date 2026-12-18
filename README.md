@@ -188,6 +188,7 @@ pnpm standalone:restore -- --driver kindle --host kindle-usb
 - **[電子紙裝置使用與擴充指南](./docs/guides/eink-devices.md)**：內建解析度目錄、Kindle / Kobo SSH 與 `FBInk` 事前準備、以及**如何自行新增自訂尺寸／內建 Profile／新品牌驅動**。
 - **[Kobo / Kindle Standalone 無伺服器獨立運作指南](./docs/guides/standalone-kobo.md)**：免 Docker ARMv7 交叉編譯、雙端環境檢測、安全常駐模式、可選安全試驗與安全還原／逃生門完整流程。
 - **[部署指引、環境變數與 API 端點參考](./docs/guides/deployment-and-reference.md)**：單一服務／樹莓派 `rsync` 部署注意事項、完整 `.env` 變數表與全套 REST API 端點清單。
+- **[樹莓派部署與維護 Runbook（Ubuntu Server 24.04 + systemd）](./docs/guides/raspberry-pi-runbook.md)**：Pi 5 實機演練之「首次部署」與「更新維護」標準作業手冊（npm 全域安裝、非 `root` `systemd` 常駐、Kindle Wi-Fi SSH 行程同步、備份還原與 Tailscale 外部存取）。
 - **架構與設計紀錄**：[需求定案與 ADR（ADR-001~013）](./docs/00-discussion-draft.md)｜[系統架構設計](./docs/01-architecture-draft.md)｜[Standalone 設計提案](./docs/03-standalone-mode-proposal.md)｜[Standalone 行程同步規格](./docs/04-standalone-schedule-sync-spec.md)｜[開發里程碑](./docs/02-roadmap-and-sessions.md)。
 
 ---
