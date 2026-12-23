@@ -34,6 +34,7 @@ interface EinkDeviceRow {
   fbink_bin: string | null;
   remote_dir: string | null;
   orientation: string;
+  right_panel_mode: string;
   location_id: string | null;
   hours: number;
   frontlight: number;
@@ -74,6 +75,7 @@ interface EinkDeviceRow {
 interface LegacyKindleRow {
   host: string;
   orientation: string;
+  right_panel_mode?: string;
   frontlight: number;
   hours: number;
   auto_push_enabled: number;
@@ -135,6 +137,7 @@ function rowToEinkDevice(row: EinkDeviceRow): EinkDevice {
     ...(row.fbink_bin !== null ? { fbinkBin: row.fbink_bin } : {}),
     ...(row.remote_dir !== null ? { remoteDir: row.remote_dir } : {}),
     orientation: row.orientation,
+    rightPanelMode: row.right_panel_mode,
     ...(row.location_id !== null ? { locationId: row.location_id } : {}),
     hours: row.hours,
     frontlight: row.frontlight,
@@ -326,7 +329,7 @@ export class EinkDeviceRepository {
           .prepare(
             `INSERT OR IGNORE INTO eink_devices (
                id, name, driver, device_profile_id,
-               ssh_host, ssh_wifi_host, ssh_usb_host, orientation, hours, frontlight, operation_mode,
+               ssh_host, ssh_wifi_host, ssh_usb_host, orientation, right_panel_mode, hours, frontlight, operation_mode,
                auto_push_enabled, auto_push_interval_minutes, prevent_sleep_on_push,
                last_pushed_at, last_push_error,
                pull_state, pull_server_urls_json, pull_interval_seconds,
@@ -340,7 +343,7 @@ export class EinkDeviceRepository {
                created_at, updated_at
              ) VALUES (
                ?, 'Kindle Paperwhite 5', 'kindle', 'kindle-pw5',
-               ?, ?, ?, ?, ?, ?, ?,
+               ?, ?, ?, ?, ?, ?, ?, ?,
                ?, ?, ?,
                ?, ?,
                ?, ?, ?,
@@ -360,6 +363,7 @@ export class EinkDeviceRepository {
             legacyEndpoints.sshWifiHost ?? null,
             legacyEndpoints.sshUsbHost ?? null,
             legacy.orientation,
+            legacy.right_panel_mode ?? 'summary',
             legacy.hours,
             legacy.frontlight,
             legacy.pull_state !== 'idle' ? 'pull' : 'push',
@@ -459,6 +463,7 @@ export class EinkDeviceRepository {
         ? { remoteDir: input.remoteDir.trim() }
         : {}),
       orientation: input.orientation ?? 'landscape-right',
+      rightPanelMode: input.rightPanelMode ?? 'summary',
       ...(input.locationId?.trim() ? { locationId: input.locationId.trim() } : {}),
       hours: input.hours ?? 36,
       frontlight,
@@ -501,14 +506,14 @@ export class EinkDeviceRepository {
         .prepare(
           `INSERT INTO eink_devices (
              id, name, driver, device_profile_id, custom_width, custom_height,
-             ssh_host, ssh_wifi_host, ssh_usb_host, fbink_bin, remote_dir, orientation, location_id,
+             ssh_host, ssh_wifi_host, ssh_usb_host, fbink_bin, remote_dir, orientation, right_panel_mode, location_id,
              hours, frontlight, warmth, operation_mode,
              auto_push_enabled, auto_push_interval_minutes, prevent_sleep_on_push,
              pull_state, pull_server_urls_json, pull_interval_seconds,
              pull_night_sleep_enabled, pull_night_start_hour, pull_night_end_hour,
              pull_show_footer_status, pull_max_failures, pull_stop_on_usb_replug,
              created_at, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         )
         .run(
           record.id,
@@ -523,6 +528,7 @@ export class EinkDeviceRepository {
           record.fbinkBin ?? null,
           record.remoteDir ?? null,
           record.orientation,
+          record.rightPanelMode,
           record.locationId ?? null,
           record.hours,
           record.frontlight,
@@ -644,6 +650,7 @@ export class EinkDeviceRepository {
         fbinkBin: nextFbinkBin,
         remoteDir: nextRemoteDir,
         orientation: patch.orientation ?? existing.orientation,
+        rightPanelMode: patch.rightPanelMode ?? existing.rightPanelMode,
         locationId: nextLocationId,
         hours: patch.hours ?? existing.hours,
         frontlight: patch.frontlight ?? existing.frontlight,
@@ -681,7 +688,7 @@ export class EinkDeviceRepository {
         .prepare(
           `UPDATE eink_devices
            SET name = ?, device_profile_id = ?, custom_width = ?, custom_height = ?,
-               ssh_host = ?, ssh_wifi_host = ?, ssh_usb_host = ?, fbink_bin = ?, remote_dir = ?, orientation = ?, location_id = ?,
+               ssh_host = ?, ssh_wifi_host = ?, ssh_usb_host = ?, fbink_bin = ?, remote_dir = ?, orientation = ?, right_panel_mode = ?, location_id = ?,
                hours = ?, frontlight = ?, warmth = ?, operation_mode = ?,
                auto_push_enabled = ?, auto_push_interval_minutes = ?, prevent_sleep_on_push = ?,
                last_pushed_at = ?, last_push_error = ?,
@@ -702,6 +709,7 @@ export class EinkDeviceRepository {
           next.fbinkBin ?? null,
           next.remoteDir ?? null,
           next.orientation,
+          next.rightPanelMode,
           next.locationId ?? null,
           next.hours,
           next.frontlight,

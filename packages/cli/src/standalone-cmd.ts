@@ -15,6 +15,7 @@ import {
   getDefaultProfileForDriver,
   type EinkDevice,
   type EinkOrientation,
+  type EinkRightPanelMode,
   type StandaloneDeployMode,
   type StandalonePreflightResponse,
 } from '../../../packages/shared/src/index.js';
@@ -316,6 +317,7 @@ export async function runStandaloneCommand(
       sshHost: host,
       fbinkBin,
       orientation,
+      rightPanelMode: 'summary',
       hours: getNumberFlag(flags, 'hours') ?? 24,
       frontlight: getNumberFlag(flags, 'frontlight') ?? 0,
       ...(warmth !== undefined ? { warmth } : {}),
@@ -463,12 +465,20 @@ export async function runStandaloneCommand(
         const trialCycles = getNumberFlag(flags, 'trial-cycles') ?? 2;
         const trialInterval = getNumberFlag(flags, 'trial-interval') ?? 30;
         const scheduleHorizonDays = getNumberFlag(flags, 'days') ?? 14;
+        const rawRightPanel = getStringFlag(flags, 'right-panel')?.trim().toLowerCase();
+        const rightPanelMode: EinkRightPanelMode =
+          rawRightPanel === 'forecast-7d'
+            ? 'forecast-7d'
+            : rawRightPanel === 'summary'
+              ? 'summary'
+              : (device.rightPanelMode ?? 'summary');
         const res = await service.deploy(ctx, {
           host,
           mode,
           ...(locationId ? { locationId } : {}),
           ...(customLocation ? { customLocation } : {}),
           orientation,
+          rightPanelMode,
           hours: getNumberFlag(flags, 'hours') ?? 24,
           refreshIntervalSeconds: getNumberFlag(flags, 'interval') ?? 1800,
           nightSleepEnabled: !getBooleanFlag(flags, 'no-night-sleep'),

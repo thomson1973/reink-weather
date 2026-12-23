@@ -1,4 +1,6 @@
 export {
+  OPEN_METEO_DAILY_FIELDS,
+  OPEN_METEO_DAILY_FORECAST_DAYS,
   OPEN_METEO_DEFAULT_BASE_URL,
   OPEN_METEO_DEFAULT_DRIZZLE_MAX_MM,
   OPEN_METEO_DEFAULT_FETCH_INTERVAL_MINUTES,
@@ -11,15 +13,20 @@ export {
   OPEN_METEO_PROVIDER_NAME,
   OpenMeteoProvider,
   OpenMeteoProviderError,
+  parseOpenMeteoDailyForecast,
   parseOpenMeteoForecast,
   type OpenMeteoProviderErrorCode,
   type OpenMeteoProviderOptions,
   type ParseOpenMeteoOptions,
 } from './open-meteo-provider.js';
 export {
+  OpenMeteoDailyForecastResponseSchema,
+  OpenMeteoDailySchema,
   OpenMeteoErrorResponseSchema,
   OpenMeteoForecastResponseSchema,
   OpenMeteoHourlySchema,
+  type OpenMeteoDaily,
+  type OpenMeteoDailyForecastResponse,
   type OpenMeteoForecastResponse,
   type OpenMeteoHourly,
 } from './schema.js';

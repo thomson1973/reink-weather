@@ -12,6 +12,15 @@ export interface WeatherProvider {
   /** 可選：依查詢地點回傳快取用資料集識別鍵（避免同 Provider 不同資料集快取互相覆蓋） */
   getDatasetKey?(location: LocationRef): string;
   fetchForecast(location: LocationRef, signal?: AbortSignal): Promise<NormalizedForecastSlot[]>;
+  /** 可選：此來源是否支援該地點之 7 天逐日預報 */
+  supportsDailyForecast?(location: LocationRef): boolean;
+  /** 可選：7 天逐日預報快取資料集識別鍵 */
+  getDailyDatasetKey?(location: LocationRef): string;
+  /** 可選：抓取 7 天預報原始時段（12 小時或逐日），與主查詢 36h 分時段解耦 */
+  fetchDailyForecast?(
+    location: LocationRef,
+    signal?: AbortSignal,
+  ): Promise<NormalizedForecastSlot[]>;
 }
 
 /** 單一 Provider 抓取結果（支援錯誤隔離與優雅降級） */

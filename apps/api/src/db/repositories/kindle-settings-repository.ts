@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import { formatTaipeiIsoTimestamp } from '@weather/core';
 import {
   KindleSettingsSchema,
+  type EinkRightPanelMode,
   type KindleOrientation,
   type KindlePullState,
   type KindleSettings,
@@ -19,6 +20,7 @@ interface KindleSettingsRow {
   id: number;
   host: string;
   orientation: string;
+  right_panel_mode: string;
   frontlight: number;
   hours: number;
   auto_push_enabled: number;
@@ -55,6 +57,7 @@ interface KindleSettingsRow {
 export interface DefaultKindleSettings {
   host: string;
   orientation: KindleOrientation;
+  rightPanelMode: EinkRightPanelMode;
   frontlight: number;
   hours: number;
   autoPushEnabled: boolean;
@@ -74,6 +77,7 @@ export interface DefaultKindleSettings {
 export const DEFAULT_KINDLE_SETTINGS: DefaultKindleSettings = {
   host: 'kindle-usb',
   orientation: 'landscape-right',
+  rightPanelMode: 'summary',
   frontlight: 0,
   hours: 36,
   autoPushEnabled: false,
@@ -108,6 +112,7 @@ function rowToKindleSettings(row: KindleSettingsRow): KindleSettings {
   return KindleSettingsSchema.parse({
     host: row.host,
     orientation: row.orientation,
+    rightPanelMode: row.right_panel_mode,
     frontlight: row.frontlight,
     hours: row.hours,
     autoPushEnabled: row.auto_push_enabled === 1,
@@ -174,18 +179,19 @@ export class KindleSettingsRepository {
     this.db
       .prepare(
         `INSERT OR IGNORE INTO kindle_settings (
-           id, host, orientation, frontlight, hours,
+           id, host, orientation, right_panel_mode, frontlight, hours,
            auto_push_enabled, auto_push_interval_minutes, prevent_sleep_on_push,
            last_pushed_at, last_push_error,
            pull_state, pull_server_urls_json, pull_interval_seconds,
            pull_night_sleep_enabled, pull_night_start_hour, pull_night_end_hour,
            pull_show_footer_status, pull_max_failures, pull_stop_on_usb_replug,
            updated_at
-         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         ) VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
       )
       .run(
         merged.host,
         merged.orientation,
+        merged.rightPanelMode,
         merged.frontlight,
         merged.hours,
         merged.autoPushEnabled ? 1 : 0,
@@ -235,6 +241,7 @@ export class KindleSettingsRepository {
       const parsed = KindleSettingsSchema.safeParse({
         host: patch.host !== undefined ? patch.host.trim() : existing.host,
         orientation: patch.orientation ?? existing.orientation,
+        rightPanelMode: patch.rightPanelMode ?? existing.rightPanelMode,
         frontlight: patch.frontlight ?? existing.frontlight,
         hours: patch.hours ?? existing.hours,
         autoPushEnabled: patch.autoPushEnabled ?? existing.autoPushEnabled,
@@ -267,7 +274,7 @@ export class KindleSettingsRepository {
       this.db
         .prepare(
           `UPDATE kindle_settings
-           SET host = ?, orientation = ?, frontlight = ?, hours = ?,
+           SET host = ?, orientation = ?, right_panel_mode = ?, frontlight = ?, hours = ?,
                auto_push_enabled = ?, auto_push_interval_minutes = ?, prevent_sleep_on_push = ?,
                last_pushed_at = ?, last_push_error = ?,
                pull_state = ?, pull_server_urls_json = ?, pull_interval_seconds = ?,
@@ -279,6 +286,7 @@ export class KindleSettingsRepository {
         .run(
           next.host,
           next.orientation,
+          next.rightPanelMode,
           next.frontlight,
           next.hours,
           next.autoPushEnabled ? 1 : 0,

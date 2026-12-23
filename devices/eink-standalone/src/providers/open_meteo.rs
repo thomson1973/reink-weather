@@ -1,6 +1,6 @@
 use std::collections::BTreeMap;
 
-use chrono::{DateTime, NaiveDateTime, TimeZone, Timelike};
+use chrono::{DateTime, NaiveDate, NaiveDateTime, TimeZone, Timelike};
 use serde::Deserialize;
 
 use crate::config::OpenMeteoConfig;
@@ -14,10 +14,14 @@ pub const OPEN_METEO_PROVIDER_ID: &str = "open-meteo";
 pub const OPEN_METEO_DEFAULT_MODEL: &str = "best_match";
 pub const OPEN_METEO_HOURLY_FIELDS: &str =
     "temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code";
+pub const OPEN_METEO_DAILY_FIELDS: &str =
+    "temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max";
+pub const OPEN_METEO_DAILY_FORECAST_DAYS: u8 = 8;
 
 const WMO_LIGHT_DRIZZLE_CODE: i32 = 51;
 const DRIZZLE_FILTER_MAX_POP: i32 = 30;
 const THREE_HOURS_MS: i64 = 3 * 3600 * 1000;
+const ONE_DAY_MS: i64 = 24 * 3600 * 1000;
 
 #[derive(Debug, Deserialize)]
 struct OpenMeteoErrorResponse {
@@ -42,6 +46,23 @@ struct OpenMeteoHourly {
     #[serde(default)]
     precipitation: Option<Vec<Option<f64>>>,
     weather_code: Vec<Option<f64>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenMeteoDailyForecastPayload {
+    utc_offset_seconds: Option<i32>,
+    daily: OpenMeteoDaily,
+}
+
+#[derive(Debug, Deserialize)]
+struct OpenMeteoDaily {
+    time: Vec<String>,
+    temperature_2m_max: Vec<Option<f64>>,
+    temperature_2m_min: Vec<Option<f64>>,
+    #[serde(default)]
+    weather_code: Option<Vec<Option<f64>>>,
+    #[serde(default)]
+    precipitation_probability_max: Option<Vec<Option<f64>>>,
 }
 
 #[derive(Default)]
@@ -380,4 +401,148 @@ pub fn fetch_open_meteo_forecast(
     let url = build_open_meteo_url(location, cfg)?;
     let raw_json = http.get_json(&url, &[])?;
     parse_open_meteo_forecast(&raw_json, location, fetched_at, cfg.drizzle_max_mm)
+}
+
+pub fn build_open_meteo_daily_url(
+    location: &LocationRef,
+    cfg: &OpenMeteoConfig,
+    days: u8,
+) -> Result<String, String> {
+    let lat = location
+        .lat
+        .filter(|v| v.is_finite() && (-90.0..=90.0).contains(v))
+        .ok_or_else(|| format!("Open-Meteo requires valid lat for \"{}\"", location.name))?;
+    let lon = location
+        .lon
+        .filter(|v| v.is_finite() && (-180.0..=180.0).contains(v))
+        .ok_or_else(|| format!("Open-Meteo requires valid lon for \"{}\"", location.name))?;
+
+    let base = cfg.base_url.trim_end_matches('/');
+    let forecast_days = days.clamp(1, 16);
+    let tz = if cfg.timezone.trim().is_empty() {
+        "Asia/Taipei"
+    } else {
+        cfg.timezone.trim()
+    };
+
+    let mut url = format!(
+        "{base}?latitude={lat}&longitude={lon}&daily={}&timezone={}&forecast_days={forecast_days}",
+        urlencoding::encode(OPEN_METEO_DAILY_FIELDS),
+        urlencoding::encode(tz)
+    );
+    let model = cfg.model.trim();
+    if !model.is_empty() && model != OPEN_METEO_DEFAULT_MODEL {
+        url.push_str("&models=");
+        url.push_str(&urlencoding::encode(model));
+    }
+    Ok(url)
+}
+
+pub fn parse_open_meteo_daily_forecast(
+    raw_payload: &serde_json::Value,
+    location: &LocationRef,
+    fetched_at: &str,
+) -> Result<Vec<NormalizedForecastSlot>, String> {
+    if let Ok(err_resp) = serde_json::from_value::<OpenMeteoErrorResponse>(raw_payload.clone()) {
+        if err_resp.error == Some(true) {
+            return Err(format!(
+                "Open-Meteo API error: {}",
+                err_resp
+                    .reason
+                    .unwrap_or_else(|| "unknown reason".to_string())
+            ));
+        }
+    }
+
+    let payload: OpenMeteoDailyForecastPayload = serde_json::from_value(raw_payload.clone())
+        .map_err(|err| format!("Open-Meteo daily response schema validation failed: {err}"))?;
+
+    let utc_offset_seconds = payload.utc_offset_seconds.unwrap_or(8 * 3600);
+    let daily = &payload.daily;
+    let mut slots = Vec::new();
+
+    for (i, raw_date) in daily.time.iter().enumerate() {
+        let naive_date = NaiveDate::parse_from_str(raw_date.trim(), "%Y-%m-%d")
+            .map_err(|_| format!("Invalid Open-Meteo daily date: \"{raw_date}\""))?;
+        let Some(Some(raw_max)) = daily.temperature_2m_max.get(i) else {
+            continue;
+        };
+        let Some(Some(raw_min)) = daily.temperature_2m_min.get(i) else {
+            continue;
+        };
+        if !raw_max.is_finite() || !raw_min.is_finite() {
+            continue;
+        }
+
+        let min_c = round_1(raw_min.min(*raw_max));
+        let max_c = round_1(raw_min.max(*raw_max));
+
+        let (condition, text) = match daily.weather_code.as_ref().and_then(|v| v.get(i)) {
+            Some(Some(code)) if code.is_finite() => map_wmo_weather_code(code.round() as i32),
+            _ => (WeatherCondition::Unknown, "天氣變化"),
+        };
+
+        let raw_pop = daily
+            .precipitation_probability_max
+            .as_ref()
+            .and_then(|v| v.get(i))
+            .and_then(|opt| *opt)
+            .filter(|p| p.is_finite());
+        let probability_available = raw_pop.is_some();
+        let probability = match raw_pop {
+            Some(p) => p.round().clamp(0.0, 100.0),
+            None => estimate_fallback_probability(None, condition, 0.3),
+        };
+
+        let local_midnight = naive_date
+            .and_hms_opt(0, 0, 0)
+            .ok_or_else(|| format!("Invalid Open-Meteo daily date: \"{raw_date}\""))?;
+        let local_start_ms =
+            chrono::Utc.from_utc_datetime(&local_midnight).timestamp_millis()
+                - (utc_offset_seconds as i64) * 1000;
+        let start_time = format_epoch_ms_with_offset(local_start_ms, utc_offset_seconds);
+        let end_time = format_epoch_ms_with_offset(local_start_ms + ONE_DAY_MS, utc_offset_seconds);
+
+        slots.push(NormalizedForecastSlot {
+            provider: OPEN_METEO_PROVIDER_ID.to_string(),
+            location_id: location.id.clone(),
+            start_time,
+            end_time,
+            temperature: TemperatureRange {
+                min_c,
+                max_c,
+                apparent_c: None,
+            },
+            precipitation: PrecipitationInfo {
+                probability,
+                amount_mm: None,
+                probability_available: if probability_available {
+                    None
+                } else {
+                    Some(false)
+                },
+            },
+            weather_code: condition,
+            weather_text: text.to_string(),
+            extras: None,
+            fetched_at: fetched_at.to_string(),
+        });
+    }
+
+    if slots.is_empty() {
+        return Err("Open-Meteo daily response contained no valid temperature data".to_string());
+    }
+
+    Ok(slots)
+}
+
+pub fn fetch_open_meteo_daily_forecast(
+    http: &dyn JsonFetcher,
+    location: &LocationRef,
+    cfg: &OpenMeteoConfig,
+    fetched_at: &str,
+) -> Result<Vec<NormalizedForecastSlot>, String> {
+    let url = build_open_meteo_daily_url(location, cfg, OPEN_METEO_DAILY_FORECAST_DAYS)?;
+    let raw_json = http.get_json(&url, &[])?;
+    parse_open_meteo_daily_forecast(&raw_json, location, fetched_at)
 }

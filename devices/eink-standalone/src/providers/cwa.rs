@@ -655,3 +655,306 @@ pub fn fetch_cwa_forecast_cached(
     cache.insert(cache_key, raw_json);
     Ok(parsed)
 }
+
+fn infer_fallback_rain_probability_1week(condition: WeatherCondition) -> f64 {
+    match condition {
+        WeatherCondition::HeavyRain => 80.0,
+        WeatherCondition::Thunderstorm => 70.0,
+        WeatherCondition::Rain => 40.0,
+        _ => 0.0,
+    }
+}
+
+fn index_range_slots<'a>(
+    element: Option<&'a CwaTownshipWeatherElement>,
+) -> Result<HashMap<String, &'a CwaTownshipTimeSlot>, String> {
+    let mut map = HashMap::new();
+    let Some(el) = element else {
+        return Ok(map);
+    };
+    for slot in &el.time {
+        if let (Some(s), Some(e)) = (slot.start_time.as_deref(), slot.end_time.as_deref()) {
+            let start_iso = normalize_cwa_timestamp(s)?;
+            let end_iso = normalize_cwa_timestamp(e)?;
+            map.insert(format!("{start_iso}|{end_iso}"), slot);
+        }
+    }
+    Ok(map)
+}
+
+/// Parse CWA F-D0047 1-week (12-hour interval) township forecast JSON into NormalizedForecastSlot[].
+/// Direct 1:1 port of `parseCwaTownship1WeekForecastWithHelpers` in TS `@weather/core`.
+pub fn parse_cwa_township_1week_forecast(
+    raw_payload: &serde_json::Value,
+    location: &LocationRef,
+    fetched_at: &str,
+) -> Result<Vec<NormalizedForecastSlot>, String> {
+    let parsed: CwaTownshipResponse = serde_json::from_value(raw_payload.clone())
+        .map_err(|err| format!("CWA F-D0047 (1-week) schema validation failed: {err}"))?;
+
+    let canonical_county = normalize_taiwan_name(&location.county);
+    let canonical_township = normalize_taiwan_name(location.township.as_deref().unwrap_or(""));
+    if canonical_township.is_empty() {
+        return Err(format!(
+            "Location \"{}\" is missing township name for CWA F-D0047 (1-week)",
+            location.id
+        ));
+    }
+
+    let matching_groups: Vec<&CwaTownshipGroup> = parsed
+        .records
+        .locations
+        .iter()
+        .filter(|g| normalize_taiwan_name(&g.locations_name) == canonical_county)
+        .collect();
+    let candidate_groups: Vec<&CwaTownshipGroup> = if matching_groups.is_empty() {
+        parsed.records.locations.iter().collect()
+    } else {
+        matching_groups
+    };
+
+    let matched = candidate_groups
+        .into_iter()
+        .flat_map(|g| g.location.iter())
+        .find(|item| normalize_taiwan_name(&item.location_name) == canonical_township)
+        .ok_or_else(|| {
+            format!("CWA F-D0047 (1-week) response does not contain \"{canonical_county}{canonical_township}\"")
+        })?;
+
+    let mut elements: HashMap<&str, &CwaTownshipWeatherElement> = HashMap::new();
+    for el in &matched.weather_element {
+        elements.insert(el.element_name.trim(), el);
+    }
+
+    let wx_el = elements
+        .get("天氣現象")
+        .copied()
+        .ok_or_else(|| "CWA F-D0047 (1-week) missing 天氣現象".to_string())?;
+    let min_t_el = elements
+        .get("最低溫度")
+        .copied()
+        .ok_or_else(|| "CWA F-D0047 (1-week) missing 最低溫度".to_string())?;
+    let max_t_el = elements
+        .get("最高溫度")
+        .copied()
+        .ok_or_else(|| "CWA F-D0047 (1-week) missing 最高溫度".to_string())?;
+
+    let min_t_by_range = index_range_slots(Some(min_t_el))?;
+    let max_t_by_range = index_range_slots(Some(max_t_el))?;
+    let pop_by_range = index_range_slots(elements.get("12小時降雨機率").copied())?;
+    let max_app_by_range = index_range_slots(elements.get("最高體感溫度").copied())?;
+    let min_app_by_range = index_range_slots(elements.get("最低體感溫度").copied())?;
+    let humidity_by_range = index_range_slots(elements.get("平均相對濕度").copied())?;
+    let wind_by_range = index_range_slots(elements.get("風速").copied())?;
+    let uv_by_range = index_range_slots(elements.get("紫外線指數").copied())?;
+
+    let mut slots = Vec::new();
+    for wx_slot in &wx_el.time {
+        let (Some(raw_start), Some(raw_end)) =
+            (wx_slot.start_time.as_deref(), wx_slot.end_time.as_deref())
+        else {
+            continue;
+        };
+        let start_time = normalize_cwa_timestamp(raw_start)?;
+        let end_time = normalize_cwa_timestamp(raw_end)?;
+        if parse_rfc3339_ms(&start_time)? >= parse_rfc3339_ms(&end_time)? {
+            return Err(format!(
+                "CWA F-D0047 (1-week) slot startTime \"{start_time}\" must be earlier than endTime \"{end_time}\""
+            ));
+        }
+
+        let range_key = format!("{start_time}|{end_time}");
+        let min_slot = min_t_by_range
+            .get(&range_key)
+            .ok_or_else(|| format!("CWA F-D0047 (1-week) missing 最低溫度 for \"{range_key}\""))?;
+        let max_slot = max_t_by_range
+            .get(&range_key)
+            .ok_or_else(|| format!("CWA F-D0047 (1-week) missing 最高溫度 for \"{range_key}\""))?;
+
+        let min_c = parse_strict_number(
+            extract_slot_field(min_slot, "MinTemperature").as_deref(),
+            "MinTemperature",
+        )?;
+        let max_c = parse_strict_number(
+            extract_slot_field(max_slot, "MaxTemperature").as_deref(),
+            "MaxTemperature",
+        )?;
+        if min_c > max_c {
+            return Err(format!(
+                "CWA F-D0047 (1-week) MinTemperature ({min_c}) exceeds MaxTemperature ({max_c})"
+            ));
+        }
+
+        let weather_text = extract_slot_field(wx_slot, "Weather")
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .ok_or_else(|| format!("CWA F-D0047 (1-week) missing Weather text for \"{range_key}\""))?;
+        let weather_code_str = extract_slot_field(wx_slot, "WeatherCode");
+        let weather_code = map_cwa_weather_code(weather_code_str.as_deref(), Some(&weather_text));
+
+        let raw_pop = pop_by_range
+            .get(&range_key)
+            .and_then(|slot| extract_slot_field(slot, "ProbabilityOfPrecipitation"));
+        let trimmed_pop = raw_pop.as_deref().map(str::trim).unwrap_or("");
+        let probability = if trimmed_pop.is_empty() || trimmed_pop == "-" {
+            infer_fallback_rain_probability_1week(weather_code)
+        } else {
+            let p = parse_strict_number(Some(trimmed_pop), "ProbabilityOfPrecipitation")?;
+            if !(0.0..=100.0).contains(&p) {
+                return Err(format!("CWA F-D0047 (1-week) PoP ({p}) out of range 0..=100"));
+            }
+            p
+        };
+
+        let min_app = min_app_by_range
+            .get(&range_key)
+            .and_then(|s| extract_slot_field(s, "MinApparentTemperature"))
+            .and_then(|v| parse_optional_number(Some(&v)));
+        let max_app = max_app_by_range
+            .get(&range_key)
+            .and_then(|s| extract_slot_field(s, "MaxApparentTemperature"))
+            .and_then(|v| parse_optional_number(Some(&v)));
+        let apparent_c = match (min_app, max_app) {
+            (Some(lo), Some(hi)) => Some(round_1((lo + hi) / 2.0)),
+            (_, Some(hi)) => Some(hi),
+            (Some(lo), None) => Some(lo),
+            (None, None) => None,
+        };
+
+        let humidity = humidity_by_range
+            .get(&range_key)
+            .and_then(|s| extract_slot_field(s, "RelativeHumidity"))
+            .and_then(|v| parse_optional_number(Some(&v)))
+            .map(|h| h.round().clamp(0.0, 100.0) as u8);
+        let wind_speed_ms = wind_by_range
+            .get(&range_key)
+            .and_then(|s| extract_slot_field(s, "WindSpeed"))
+            .and_then(|v| parse_optional_number(Some(&v)))
+            .map(|w| round_1(w).max(0.0));
+        let uv_index = uv_by_range
+            .get(&range_key)
+            .and_then(|s| extract_slot_field(s, "UVIndex"))
+            .and_then(|v| parse_optional_number(Some(&v)))
+            .map(|u| round_1(u).max(0.0));
+
+        let extras = if humidity.is_some() || wind_speed_ms.is_some() || uv_index.is_some() {
+            Some(ForecastExtras {
+                humidity,
+                wind_speed_ms,
+                uv_index,
+            })
+        } else {
+            None
+        };
+
+        slots.push(NormalizedForecastSlot {
+            provider: CWA_PROVIDER_ID.to_string(),
+            location_id: location.id.clone(),
+            start_time,
+            end_time,
+            temperature: TemperatureRange {
+                min_c,
+                max_c,
+                apparent_c,
+            },
+            precipitation: PrecipitationInfo {
+                probability,
+                amount_mm: None,
+                probability_available: None,
+            },
+            weather_code,
+            weather_text,
+            extras,
+            fetched_at: fetched_at.to_string(),
+        });
+    }
+
+    slots.sort_by_key(|s| parse_rfc3339_ms(&s.start_time).unwrap_or(0));
+    Ok(slots)
+}
+
+/// Stitch 3-day 3-hour township slots with 1-week 12-hour township slots without gaps or overlaps.
+pub fn merge_township_3day_and_1week_slots(
+    three_day: &[NormalizedForecastSlot],
+    one_week: &[NormalizedForecastSlot],
+) -> Vec<NormalizedForecastSlot> {
+    if three_day.is_empty() {
+        let mut out = one_week.to_vec();
+        out.sort_by_key(|s| parse_rfc3339_ms(&s.start_time).unwrap_or(0));
+        return out;
+    }
+    if one_week.is_empty() {
+        let mut out = three_day.to_vec();
+        out.sort_by_key(|s| parse_rfc3339_ms(&s.start_time).unwrap_or(0));
+        return out;
+    }
+
+    let mut last_slot = &three_day[0];
+    let mut max_end_ms = parse_rfc3339_ms(&last_slot.end_time).unwrap_or(i64::MIN);
+    for slot in three_day.iter().skip(1) {
+        let end_ms = parse_rfc3339_ms(&slot.end_time).unwrap_or(i64::MIN);
+        if end_ms > max_end_ms {
+            max_end_ms = end_ms;
+            last_slot = slot;
+        }
+    }
+
+    let mut out = three_day.to_vec();
+    for slot in one_week {
+        let start_ms = parse_rfc3339_ms(&slot.start_time).unwrap_or(0);
+        let end_ms = parse_rfc3339_ms(&slot.end_time).unwrap_or(0);
+        if end_ms <= max_end_ms {
+            continue;
+        }
+        if start_ms < max_end_ms {
+            let mut trimmed = slot.clone();
+            trimmed.start_time = last_slot.end_time.clone();
+            out.push(trimmed);
+        } else {
+            out.push(slot.clone());
+        }
+    }
+
+    out.sort_by_key(|s| parse_rfc3339_ms(&s.start_time).unwrap_or(0));
+    out
+}
+
+/// Fetch CWA 1-week (12-hour) township forecast for a Taiwan township location.
+pub fn fetch_cwa_township_1week_forecast(
+    http: &dyn JsonFetcher,
+    location_cfg: &StandaloneLocationConfig,
+    cwa_cfg: &CwaConfig,
+    api_key: &str,
+    fetched_at: &str,
+) -> Result<Vec<NormalizedForecastSlot>, String> {
+    let township = location_cfg
+        .township
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .ok_or_else(|| {
+            format!(
+                "CWA 1-week forecast requires a Taiwan township (got \"{}\")",
+                location_cfg.name
+            )
+        })?;
+    let dataset_1w = location_cfg.effective_cwa_dataset_1_week().ok_or_else(|| {
+        format!(
+            "No CWA 1-week dataset configured or derivable for \"{}\"",
+            location_cfg.name
+        )
+    })?;
+
+    let canonical_township = normalize_taiwan_name(township);
+    let base = cwa_cfg.base_url.trim_end_matches('/');
+    let url = format!(
+        "{base}/{}?format=JSON&LocationName={}",
+        urlencoding::encode(&dataset_1w),
+        urlencoding::encode(&canonical_township)
+    );
+    let raw_json = http
+        .get_json(&url, &[("Authorization", api_key)])
+        .map_err(|err| redact_secret(&err, api_key))?;
+    let location_ref = location_cfg.to_location_ref();
+    parse_cwa_township_1week_forecast(&raw_json, &location_ref, fetched_at)
+}

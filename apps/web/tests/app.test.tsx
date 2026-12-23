@@ -130,6 +130,7 @@ function createMockBackend(options?: { cwaApiKeyConfigured?: boolean }) {
       sshUsbHost: 'kindle-usb',
       sshWifiHost: 'kindle',
       orientation: 'landscape-right',
+      rightPanelMode: 'summary',
       hours: 36,
       frontlight: 0,
       operationMode: 'push',
@@ -380,6 +381,8 @@ function createMockBackend(options?: { cwaApiKeyConfigured?: boolean }) {
         orientation:
           (body?.orientation as 'landscape-right' | 'landscape-left' | 'portrait') ??
           'landscape-right',
+        rightPanelMode:
+          (body?.rightPanelMode as 'summary' | 'forecast-7d') ?? 'summary',
         hours: typeof body?.hours === 'number' ? body.hours : 36,
         frontlight: typeof body?.frontlight === 'number' ? body.frontlight : 0,
         ...(driver === 'kobo' ? { warmth: typeof body?.warmth === 'number' ? body.warmth : 9 } : {}),

@@ -111,6 +111,7 @@ export function startApiServer(options: StartApiServerOptions = {}): Promise<Sta
     providers,
     synthesisEngine,
     smartDayFocus: appConfig.synthesis.smartDayFocus,
+    primaryProviderId: appConfig.synthesis.primaryProviderId,
   });
   const einkDeviceController = new EinkDeviceController({
     db,

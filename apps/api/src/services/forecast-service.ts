@@ -1,13 +1,18 @@
 import {
   CWA_36H_DATASET_ID,
   CWA_PROVIDER_ID,
+  DEFAULT_PRIMARY_PROVIDER_ID,
   ScheduleLocationResolver,
   ScheduleResolutionError,
   SynthesisEngine,
+  aggregateSlotsToDailyForecast,
   computeSmartDayFocusWindow,
   fetchForecastFromProviders,
   formatTaipeiIsoTimestamp,
   getEligibleProviders,
+  mergeTownship3DayAnd1WeekSlots,
+  normalizePrimaryProviderId,
+  toLocalDateKey,
   toSynthesisTargets,
   type EligibleProviderEntry,
   type ProviderFetchOutcome,
@@ -17,7 +22,11 @@ import {
 import {
   TAIWAN_LOCATIONS,
   findTaiwanLocationById,
+  type DailyForecastPoint,
   type LocationRef,
+  type NormalizedForecastSlot,
+  type ProviderConfig,
+  type SummaryFocusDay,
   type SummaryMode,
   type SynthesizedForecastResponse,
 } from '@weather/shared';
@@ -32,6 +41,8 @@ export interface ForecastServiceOptions {
   synthesisEngine?: SynthesisEngine;
   resolver?: ScheduleLocationResolver;
   smartDayFocus?: SmartDayFocusConfig;
+  /** 7 日逐日預報優先採用的主來源 ID（預設 cwa，失敗或無支援時回退其他來源如 open-meteo） */
+  primaryProviderId?: string | null;
   now?: () => Date;
 }
 
@@ -42,6 +53,8 @@ export interface ForecastQueryOptions {
   refresh?: boolean;
   /** 主摘要聚焦模式：省略時，無自訂時間窗預設為 smart_day，自訂時間窗預設為 full_range */
   summaryMode?: SummaryMode;
+  /** 是否額外查詢 7 日逐日高低溫預報（供電子紙 7 日曲線面板使用；預設 false 不增加額外上游請求） */
+  includeDailyForecast?: boolean;
   signal?: AbortSignal;
 }
 
@@ -115,6 +128,7 @@ export class ForecastService {
   private readonly synthesisEngine: SynthesisEngine;
   private readonly resolver: ScheduleLocationResolver;
   private readonly smartDayFocus?: SmartDayFocusConfig;
+  private readonly primaryProviderId: string | null;
   private readonly now: () => Date;
 
   constructor(options: ForecastServiceOptions) {
@@ -124,6 +138,10 @@ export class ForecastService {
     this.synthesisEngine = options.synthesisEngine ?? new SynthesisEngine({ now: this.now });
     this.resolver = options.resolver ?? new ScheduleLocationResolver();
     this.smartDayFocus = options.smartDayFocus;
+    this.primaryProviderId =
+      options.primaryProviderId === undefined
+        ? DEFAULT_PRIMARY_PROVIDER_ID
+        : normalizePrimaryProviderId(options.primaryProviderId);
   }
 
   async queryForecast(options: ForecastQueryOptions = {}): Promise<SynthesizedForecastResponse> {
@@ -288,7 +306,7 @@ export class ForecastService {
     }
 
     const targets = toSynthesisTargets(resolution.segments, outcomesByLocationId);
-    return this.synthesisEngine.synthesizeTargets({
+    const synthesized = this.synthesisEngine.synthesizeTargets({
       targets,
       providerConfigs,
       generatedAt: formatTaipeiIsoTimestamp(this.now()),
@@ -298,6 +316,169 @@ export class ForecastService {
         ...this.smartDayFocus,
       },
     });
+
+    if (!options.includeDailyForecast) {
+      return synthesized;
+    }
+
+    const dailyForecast = await this.resolveDailyForecast({
+      location: defaultLocation,
+      providerConfigs,
+      existingOutcomes: outcomesByLocationId.get(defaultLocation.id) ?? [],
+      nowDate,
+      focusTargetDay: synthesized.summary.focus?.targetDay,
+      focusStartTime: synthesized.summary.focus?.startTime,
+      refresh: options.refresh === true,
+      signal: options.signal,
+    });
+
+    if (dailyForecast.length === 0) {
+      return synthesized;
+    }
+
+    return {
+      ...synthesized,
+      dailyForecast,
+      dailyForecastLocationLabel: defaultLocation.name,
+    };
+  }
+
+  /**
+   * 查詢主要／預設地點之 7 日逐日高低溫預報（ADR-010 主錨點優先策略）：
+   * - 優先嘗試主來源（預設 CWA F-D0047 1 週鄉鎮預報，並與 3 天逐 3 小時時段銜接以對齊今日高低溫）
+   * - 主來源不支援（如縣市級、海外）、停用、缺少金鑰或請求失敗時，自動降級回退至次優先來源（如 Open-Meteo daily）
+   * - 所有上游回應均透過既有 `forecast_cache` 快取並支援過期快取降級（stale-while-error）
+   */
+  private async resolveDailyForecast(input: {
+    location: LocationRef;
+    providerConfigs: readonly ProviderConfig[];
+    existingOutcomes: readonly ProviderFetchOutcome[];
+    nowDate: Date;
+    focusTargetDay?: SummaryFocusDay;
+    focusStartTime?: string;
+    refresh: boolean;
+    signal?: AbortSignal;
+  }): Promise<DailyForecastPoint[]> {
+    const configById = new Map(input.providerConfigs.map((cfg) => [cfg.providerId, cfg]));
+
+    const eligibleDaily = this.providers
+      .filter(
+        (provider) =>
+          typeof provider.fetchDailyForecast === 'function' &&
+          (provider.supportsDailyForecast
+            ? provider.supportsDailyForecast(input.location)
+            : provider.supportsLocation(input.location)),
+      )
+      .map((provider) => ({
+        provider,
+        config: configById.get(provider.id) ?? {
+          providerId: provider.id,
+          enabled: true,
+          fetchIntervalMinutes: provider.defaultFetchIntervalMinutes,
+          weight: 1,
+        },
+      }))
+      .filter((entry) => entry.config.enabled)
+      .sort((a, b) => {
+        if (this.primaryProviderId) {
+          const aPrimary = a.provider.id === this.primaryProviderId;
+          const bPrimary = b.provider.id === this.primaryProviderId;
+          if (aPrimary && !bPrimary) return -1;
+          if (!aPrimary && bPrimary) return 1;
+        }
+        return b.config.weight - a.config.weight;
+      });
+
+    if (eligibleDaily.length === 0) {
+      return [];
+    }
+
+    const todayDate = toLocalDateKey(input.nowDate.getTime()) ?? undefined;
+    const preferredStartDate =
+      input.focusTargetDay === 'tomorrow' && input.focusStartTime
+        ? (toLocalDateKey(input.focusStartTime) ?? todayDate)
+        : todayDate;
+
+    let bestPartial: DailyForecastPoint[] = [];
+
+    for (const entry of eligibleDaily) {
+      const dataset =
+        entry.provider.getDailyDatasetKey?.(input.location) ??
+        `${getProviderDatasetKey(entry.provider, input.location)}:daily`;
+      const cacheKey = {
+        provider: entry.provider.id,
+        dataset,
+        locationKey: input.location.id,
+      };
+
+      let dailySlots: NormalizedForecastSlot[] | undefined;
+
+      if (!input.refresh) {
+        const cached = this.db.forecastCache.getValid(cacheKey, input.nowDate);
+        if (cached && cached.slots.length > 0) {
+          dailySlots = cached.slots;
+        }
+      }
+
+      if (!dailySlots) {
+        try {
+          const fetched = await entry.provider.fetchDailyForecast!(input.location, input.signal);
+          if (fetched.length > 0) {
+            this.db.forecastCache.set({
+              ...cacheKey,
+              slots: fetched,
+              ttlMinutes: Math.max(entry.config.fetchIntervalMinutes, 60),
+            });
+            dailySlots = fetched;
+          }
+        } catch {
+          const stale = this.db.forecastCache.get(cacheKey, input.nowDate);
+          if (stale && stale.slots.length > 0) {
+            dailySlots = stale.slots;
+          }
+        }
+      }
+
+      if (!dailySlots || dailySlots.length === 0) {
+        continue;
+      }
+
+      let combinedSlots: readonly NormalizedForecastSlot[] = dailySlots;
+      if (entry.provider.id === CWA_PROVIDER_ID) {
+        const existingCwa = input.existingOutcomes.find(
+          (outcome): outcome is Extract<ProviderFetchOutcome, { ok: true }> =>
+            outcome.ok && outcome.providerId === CWA_PROVIDER_ID && outcome.slots.length > 0,
+        );
+        if (existingCwa) {
+          combinedSlots = mergeTownship3DayAnd1WeekSlots(existingCwa.slots, dailySlots);
+        }
+      }
+
+      let points = aggregateSlotsToDailyForecast(combinedSlots, {
+        startDate: preferredStartDate,
+        maxDays: 7,
+      });
+
+      if (points.length < 5 && preferredStartDate !== todayDate) {
+        const fromToday = aggregateSlotsToDailyForecast(combinedSlots, {
+          startDate: todayDate,
+          maxDays: 7,
+        });
+        if (fromToday.length > points.length) {
+          points = fromToday;
+        }
+      }
+
+      if (points.length >= 5) {
+        return points;
+      }
+
+      if (points.length > bestPartial.length) {
+        bestPartial = points;
+      }
+    }
+
+    return bestPartial;
   }
 
   private resolveDefaultLocation(locationIdOverride?: string): LocationRef {

@@ -42,6 +42,7 @@ import {
   type EinkDeviceStatus,
   type EinkDevicesListResponse,
   type EinkOrientation,
+  type EinkRightPanelMode,
   type KindleDeviceStatus,
   type KindleFrontlightRequest,
   type KindleFrontlightResponse,
@@ -628,6 +629,7 @@ export class EinkDeviceController {
     this.assertEnabled();
 
     const orientation: EinkOrientation = options.orientation ?? device.orientation;
+    const rightPanelMode: EinkRightPanelMode = options.rightPanelMode ?? device.rightPanelMode;
     const hours = options.hours ?? device.hours;
     const locationId = options.locationId ?? device.locationId;
     const preventSleep = options.preventSleep ?? device.preventSleepOnPush;
@@ -640,12 +642,14 @@ export class EinkDeviceController {
         locationId,
         refresh: options.refresh,
         summaryMode: 'smart_day',
+        includeDailyForecast: rightPanelMode === 'forecast-7d',
         signal,
       });
 
       const rendered = this.renderPngImpl(forecast, {
         ...this.renderPngOptions,
         orientation,
+        rightPanelMode,
         preview: false,
         ...(device.deviceProfileId === 'custom' &&
         device.customWidth !== undefined &&
@@ -729,6 +733,7 @@ export class EinkDeviceController {
         {
           host: ctx.host,
           orientation: options.orientation,
+          rightPanelMode: options.rightPanelMode,
           locationId: options.locationId,
           hours: options.hours,
           refresh: options.refresh,
@@ -1095,6 +1100,7 @@ export class EinkDeviceController {
     return KindleSettingsResponseSchema.parse({
       host: device.sshHost ?? this.allowedHosts[0] ?? 'kindle-usb',
       orientation: device.orientation,
+      rightPanelMode: device.rightPanelMode,
       frontlight: Math.min(24, Math.max(0, device.frontlight)),
       hours: device.hours,
       autoPushEnabled: device.autoPushEnabled,
@@ -1130,6 +1136,7 @@ export class EinkDeviceController {
       const updated = this.updateDevice(existing.id, {
         ...(patch.host !== undefined ? { sshHost: patch.host } : {}),
         ...(patch.orientation !== undefined ? { orientation: patch.orientation } : {}),
+        ...(patch.rightPanelMode !== undefined ? { rightPanelMode: patch.rightPanelMode } : {}),
         ...(patch.frontlight !== undefined ? { frontlight: patch.frontlight } : {}),
         ...(patch.hours !== undefined ? { hours: patch.hours } : {}),
         ...(patch.autoPushEnabled !== undefined ? { autoPushEnabled: patch.autoPushEnabled } : {}),

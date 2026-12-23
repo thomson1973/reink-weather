@@ -79,6 +79,7 @@ function printUsage() {
   --name <label>             自訂地區顯示名稱
   --profile <id>             裝置規格（Kobo 預設 kobo-clara-2e；Kindle 預設 kindle-pw5）
   --orientation <mode>       landscape-right（預設）| landscape-left | portrait
+  --right-panel <mode>       右側輔助面板：summary（預設重點摘要）| forecast-7d（7 日氣溫曲線）
   --hours <n>                預報小時數（預設: 24）
   --interval <secs>          常駐模式更新間隔秒數（預設: 1800）
   --no-night-sleep           停用夜間長休眠（預設啟用 23:00–07:00）
@@ -538,12 +539,23 @@ async function main() {
         const trialCycles = parseNumberFlag(flags, 'trial-cycles') ?? 2;
         const trialInterval = parseNumberFlag(flags, 'trial-interval') ?? 30;
         const scheduleHorizonDays = parseNumberFlag(flags, 'days') ?? 14;
+        const rawRightPanel =
+          typeof flags['right-panel'] === 'string'
+            ? flags['right-panel'].trim().toLowerCase()
+            : undefined;
+        const rightPanelMode =
+          rawRightPanel === 'forecast-7d'
+            ? 'forecast-7d'
+            : rawRightPanel === 'summary'
+              ? 'summary'
+              : (savedDevice?.rightPanelMode ?? 'summary');
         const res = await service.deploy(ctx, {
           host,
           mode,
           locationId,
           customLocation,
           orientation,
+          rightPanelMode,
           hours: parseNumberFlag(flags, 'hours') ?? 24,
           refreshIntervalSeconds: parseNumberFlag(flags, 'interval') ?? 1800,
           nightSleepEnabled: flags['no-night-sleep'] !== true,

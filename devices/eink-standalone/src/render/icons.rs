@@ -89,6 +89,36 @@ pub fn render_droplet_icon(x: f64, y: f64, size: f64, fill: &str) -> String {
     )
 }
 
+/// Mini snowflake / ice crystal icon (24x24 internal space, <=12C cold alert).
+pub fn render_snowflake_icon(x: f64, y: f64, size: f64, color: &str) -> String {
+    let scale = size / 24.0;
+    format!(
+        r##"<g transform="translate({x:.1}, {y:.1}) scale({scale:.4})" fill="none" stroke="{color}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+  <line x1="12" y1="2.2" x2="12" y2="21.8"/>
+  <line x1="3.5" y1="7.1" x2="20.5" y2="16.9"/>
+  <line x1="20.5" y1="7.1" x2="3.5" y2="16.9"/>
+  <polyline points="9.3,4.8 12,7.2 14.7,4.8"/>
+  <polyline points="9.3,19.2 12,16.8 14.7,19.2"/>
+  <polyline points="4.6,10.7 7.8,9.6 7.3,6.2"/>
+  <polyline points="19.4,13.3 16.2,14.4 16.7,17.8"/>
+  <polyline points="16.7,6.2 16.2,9.6 19.4,10.7"/>
+  <polyline points="7.3,17.8 7.8,14.4 4.6,13.3"/>
+  <circle cx="12" cy="12" r="1.8" fill="{color}" stroke="none"/>
+</g>"##
+    )
+}
+
+/// Mini flame icon (24x24 internal space, >=35C heat alert, multi-tongue silhouette + white inner core).
+pub fn render_flame_icon(x: f64, y: f64, size: f64, color: &str) -> String {
+    let scale = size / 24.0;
+    format!(
+        r##"<g transform="translate({x:.1}, {y:.1}) scale({scale:.4})">
+  <path d="M12.2 1.4 C11.4 4.8 14.4 6.6 13.8 9.6 C15.2 8.4 16.0 6.8 16.2 5.2 C18.8 7.8 20.2 11.0 19.8 14.6 C19.3 18.8 16.1 21.8 12.0 21.8 C7.7 21.8 4.4 18.6 4.2 14.3 C4.0 11.1 5.6 8.2 7.8 6.0 C7.5 8.2 8.4 9.8 9.4 10.4 C8.2 6.8 9.6 3.5 12.2 1.4 Z" fill="{color}"/>
+  <path d="M12.1 11.4 C13.7 13.0 15.2 14.8 15.0 17.1 C14.8 19.0 13.5 20.1 12.0 20.1 C10.4 20.1 9.0 18.8 9.1 16.9 C9.2 15.0 10.6 13.3 12.1 11.4 Z" fill="#FFFFFF"/>
+</g>"##
+    )
+}
+
 /// Mini umbrella icon (24x24 internal space).
 pub fn render_umbrella_icon(x: f64, y: f64, size: f64, color: &str) -> String {
     let scale = size / 24.0;

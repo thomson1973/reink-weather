@@ -10,6 +10,7 @@ import {
   KindlePushResponseSchema,
   KindleRestoreResponseSchema,
   KindleSettingsResponseSchema,
+  type EinkRightPanelMode,
   type KindleDeviceMode,
   type KindleDeviceStatus,
   type KindleFrontlightRequest,
@@ -607,6 +608,7 @@ export class KindleController {
     this.assertEnabled();
 
     const orientation: KindleOrientation = options.orientation ?? settings.orientation;
+    const rightPanelMode: EinkRightPanelMode = options.rightPanelMode ?? settings.rightPanelMode;
     const hours = options.hours ?? settings.hours;
     const preventSleep = options.preventSleep ?? settings.preventSleepOnPush;
     const baseMs = this.now().getTime();
@@ -618,12 +620,14 @@ export class KindleController {
         locationId: options.locationId,
         refresh: options.refresh,
         summaryMode: 'smart_day',
+        includeDailyForecast: rightPanelMode === 'forecast-7d',
         signal,
       });
 
       const rendered = this.renderPngImpl(forecast, {
         ...this.renderPngOptions,
         orientation,
+        rightPanelMode,
         preview: false,
         ...(settings.pullShowFooterStatus
           ? {
@@ -689,6 +693,7 @@ export class KindleController {
         {
           host,
           orientation: options.orientation,
+          rightPanelMode: options.rightPanelMode,
           locationId: options.locationId,
           hours: options.hours,
           refresh: options.refresh,

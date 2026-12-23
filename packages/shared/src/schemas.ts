@@ -219,6 +219,19 @@ export const SynthesizedForecastSegmentSchema = z.object({
 
 export type SynthesizedForecastSegment = z.infer<typeof SynthesizedForecastSegmentSchema>;
 
+/** API-first 綜合預報逐日趨勢點（供電子紙 7 日曲線預報使用，與分時段查詢窗解耦） */
+export const DailyForecastPointSchema = z.object({
+  date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  tempMinC: z.number(),
+  tempMaxC: z.number(),
+  condition: WeatherConditionSchema,
+  weatherText: z.string().optional(),
+  precipitationProbability: z.number().min(0).max(100).optional(),
+  sources: z.array(z.string().min(1)).optional(),
+});
+
+export type DailyForecastPoint = z.infer<typeof DailyForecastPointSchema>;
+
 /** API-first 綜合預報完整回應 */
 export const SynthesizedForecastResponseSchema = z.object({
   generatedAt: z.string().min(1),
@@ -229,6 +242,10 @@ export const SynthesizedForecastResponseSchema = z.object({
   resolvedBy: z.enum(['schedule', 'default', 'mixed']),
   summary: SynthesizedForecastSummarySchema,
   segments: z.array(SynthesizedForecastSegmentSchema),
+  /** 可選：未來多日逐日高低溫預報（通常 7 天，針對主要／預設地點） */
+  dailyForecast: z.array(DailyForecastPointSchema).optional(),
+  /** 可選：多日預報對應之預設地點名稱（行程跨地區時於電子紙標題標示，避免誤認） */
+  dailyForecastLocationLabel: z.string().min(1).optional(),
 });
 
 export type SynthesizedForecastResponse = z.infer<typeof SynthesizedForecastResponseSchema>;
@@ -373,6 +390,11 @@ export const UpdateProviderConfigRequestSchema = z
 
 export type UpdateProviderConfigRequest = z.infer<typeof UpdateProviderConfigRequestSchema>;
 
+/** 電子紙右側（直式為中段）輔助面板顯示模式：預設重點摘要與提醒，可切換為 7 日氣溫曲線 */
+export const EINK_RIGHT_PANEL_MODES = ['summary', 'forecast-7d'] as const;
+export const EinkRightPanelModeSchema = z.enum(EINK_RIGHT_PANEL_MODES);
+export type EinkRightPanelMode = z.infer<typeof EinkRightPanelModeSchema>;
+
 /** Kindle Paperwhite 5 螢幕擺放方向 */
 export const KINDLE_ORIENTATIONS = ['landscape-right', 'landscape-left', 'portrait'] as const;
 export const KindleOrientationSchema = z.enum(KINDLE_ORIENTATIONS);
@@ -439,6 +461,7 @@ export const KindleServerUrlSchema = z
 export const KindleSettingsSchema = z.object({
   host: z.string().trim().min(1),
   orientation: KindleOrientationSchema,
+  rightPanelMode: EinkRightPanelModeSchema.default('summary'),
   frontlight: z.number().int().min(0).max(24),
   hours: z.number().int().min(1).max(168),
   autoPushEnabled: z.boolean(),
@@ -479,6 +502,7 @@ export const UpdateKindleSettingsRequestSchema = z
   .object({
     host: z.string().trim().min(1).optional(),
     orientation: KindleOrientationSchema.optional(),
+    rightPanelMode: EinkRightPanelModeSchema.optional(),
     frontlight: z.number().int().min(0).max(24).optional(),
     hours: z.number().int().min(1).max(168).optional(),
     autoPushEnabled: z.boolean().optional(),
@@ -497,6 +521,7 @@ export const UpdateKindleSettingsRequestSchema = z
     (data) =>
       data.host !== undefined ||
       data.orientation !== undefined ||
+      data.rightPanelMode !== undefined ||
       data.frontlight !== undefined ||
       data.hours !== undefined ||
       data.autoPushEnabled !== undefined ||
@@ -543,6 +568,7 @@ export type KindleDeviceStatus = z.infer<typeof KindleDeviceStatusSchema>;
 export const KindlePushRequestSchema = z.object({
   host: z.string().trim().min(1).optional(),
   orientation: KindleOrientationSchema.optional(),
+  rightPanelMode: EinkRightPanelModeSchema.optional(),
   locationId: z.string().trim().min(1).optional(),
   hours: z.number().int().min(1).max(168).optional(),
   refresh: z.boolean().optional(),
@@ -571,6 +597,7 @@ export const KindleKioskRequestSchema = z.object({
   light: z.number().int().min(0).max(24).optional(),
   pushAfter: z.boolean().optional(),
   orientation: KindleOrientationSchema.optional(),
+  rightPanelMode: EinkRightPanelModeSchema.optional(),
   locationId: z.string().trim().min(1).optional(),
   hours: z.number().int().min(1).max(168).optional(),
   refresh: z.boolean().optional(),
@@ -814,6 +841,7 @@ export const EinkDeviceSchema = z.object({
   fbinkBin: z.string().trim().min(1).optional(),
   remoteDir: z.string().trim().min(1).optional(),
   orientation: EinkOrientationSchema.default('landscape-right'),
+  rightPanelMode: EinkRightPanelModeSchema.default('summary'),
   locationId: z.string().trim().min(1).optional(),
   hours: z.number().int().min(1).max(168).default(36),
   frontlight: z.number().int().min(0).max(100).default(0),
@@ -885,6 +913,7 @@ export const CreateEinkDeviceRequestSchema = z
     fbinkBin: z.string().trim().min(1).optional(),
     remoteDir: z.string().trim().min(1).optional(),
     orientation: EinkOrientationSchema.optional(),
+    rightPanelMode: EinkRightPanelModeSchema.optional(),
     locationId: z.string().trim().min(1).optional(),
     hours: z.number().int().min(1).max(168).optional(),
     frontlight: z.number().int().min(0).max(100).optional(),
@@ -937,6 +966,7 @@ export const UpdateEinkDeviceRequestSchema = z
     fbinkBin: z.string().trim().min(1).nullable().optional(),
     remoteDir: z.string().trim().min(1).nullable().optional(),
     orientation: EinkOrientationSchema.optional(),
+    rightPanelMode: EinkRightPanelModeSchema.optional(),
     locationId: z.string().trim().min(1).nullable().optional(),
     hours: z.number().int().min(1).max(168).optional(),
     frontlight: z.number().int().min(0).max(100).optional(),
@@ -1008,6 +1038,7 @@ export const EinkDeviceKioskRequestSchema = z.object({
   warmth: z.number().int().min(0).max(10).optional(),
   pushAfter: z.boolean().optional(),
   orientation: EinkOrientationSchema.optional(),
+  rightPanelMode: EinkRightPanelModeSchema.optional(),
   locationId: z.string().trim().min(1).optional(),
   hours: z.number().int().min(1).max(168).optional(),
   refresh: z.boolean().optional(),
@@ -1231,6 +1262,7 @@ export const StandaloneDeviceStateResponseSchema = z.object({
   hasCwaApiKey: z.boolean(),
   configuredLocationName: z.string().optional(),
   configuredOrientation: EinkOrientationSchema.optional(),
+  configuredRightPanelMode: EinkRightPanelModeSchema.optional(),
   cwaKeyConfiguredOnServer: z.boolean(),
   scheduleSynced: z.boolean().default(false),
   scheduleSyncedAt: z.string().min(1).optional(),
@@ -1258,6 +1290,7 @@ export const StandaloneDeployRequestSchema = z.object({
     })
     .optional(),
   orientation: EinkOrientationSchema.optional(),
+  rightPanelMode: EinkRightPanelModeSchema.optional(),
   hours: z.number().int().min(1).max(72).optional(),
   refreshIntervalSeconds: z.number().int().min(60).max(86400).optional(),
   nightSleepEnabled: z.boolean().optional(),
@@ -1396,6 +1429,7 @@ export const StandaloneSyncScheduleResponseSchema = z.object({
     lat: z.number(),
     lon: z.number(),
     cwaDataset3Day: z.string().optional(),
+    cwaDataset1Week: z.string().optional(),
   }),
   syncedEventCount: z.number().int().nonnegative(),
   syncedEvents: z.array(

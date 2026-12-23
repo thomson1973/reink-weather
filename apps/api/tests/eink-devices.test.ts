@@ -180,7 +180,7 @@ describe('Migration 004_eink_devices and Kobo pull script generation', () => {
         .run();
 
       const applied = runMigrations(rawDb, () => new Date('2026-12-14T19:00:00+08:00'));
-      expect(applied).toEqual([4, 5, 6]);
+      expect(applied).toEqual([4, 5, 6, 7]);
 
       const migrated = rawDb
         .prepare('SELECT * FROM eink_devices WHERE id = ?')
@@ -192,6 +192,7 @@ describe('Migration 004_eink_devices and Kobo pull script generation', () => {
       expect(migrated.ssh_wifi_host).toBe('kindle');
       expect(migrated.ssh_usb_host).toBeNull();
       expect(migrated.orientation).toBe('portrait');
+      expect(migrated.right_panel_mode).toBe('summary');
       expect(migrated.frontlight).toBe(10);
       expect(migrated.hours).toBe(48);
       expect(migrated.operation_mode).toBe('pull');

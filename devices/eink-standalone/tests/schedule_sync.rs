@@ -99,6 +99,7 @@ fn make_loc(
         lat,
         lon,
         cwa_dataset_3_day: dataset.map(str::to_string),
+        cwa_dataset_1_week: None,
     }
 }
 

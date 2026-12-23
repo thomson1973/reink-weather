@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::model::{LocationRef, SummaryMode};
+use crate::model::{LocationRef, RightPanelMode, SummaryMode};
 use crate::time_utils::parse_rfc3339_ms;
 
 pub const CONFIG_SCHEMA_VERSION: u32 = 1;
@@ -142,9 +142,33 @@ pub struct StandaloneLocationConfig {
     /// Provided at deploy time so the Rust binary doesn't duplicate the 368-township table (ADR-012).
     #[serde(default)]
     pub cwa_dataset_3_day: Option<String>,
+    /// Pre-resolved CWA 1-week township dataset ID (e.g. "F-D0047-063" for Taipei City).
+    /// When omitted, automatically derived from `cwaDataset3Day` (F-D0047-0XX -> +2).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cwa_dataset_1_week: Option<String>,
 }
 
 impl StandaloneLocationConfig {
+    /// Resolve effective CWA 1-week township dataset ID:
+    /// uses explicit `cwaDataset1Week` when present, or derives `F-D0047-(N+2)` from `cwaDataset3Day`.
+    pub fn effective_cwa_dataset_1_week(&self) -> Option<String> {
+        if let Some(explicit) = self
+            .cwa_dataset_1_week
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+        {
+            return Some(explicit.to_string());
+        }
+        let ds3 = self.cwa_dataset_3_day.as_deref()?.trim();
+        let num_str = ds3.strip_prefix("F-D0047-")?;
+        let num: u32 = num_str.parse().ok()?;
+        if num >= 1 && num <= 85 && num % 2 == 1 {
+            return Some(format!("F-D0047-{:03}", num + 2));
+        }
+        None
+    }
+
     pub fn is_valid(&self) -> bool {
         !self.id.trim().is_empty()
             && !self.name.trim().is_empty()
@@ -249,6 +273,8 @@ pub struct DisplayConfig {
     pub forecast_hours: u16,
     #[serde(default = "default_summary_mode")]
     pub summary_mode: SummaryMode,
+    #[serde(default)]
+    pub right_panel_mode: RightPanelMode,
     #[serde(default = "default_switch_to_tomorrow_hour")]
     pub switch_to_tomorrow_hour: u8,
     #[serde(default = "default_overnight_end_hour")]
@@ -260,6 +286,7 @@ impl Default for DisplayConfig {
         Self {
             forecast_hours: default_forecast_hours(),
             summary_mode: default_summary_mode(),
+            right_panel_mode: RightPanelMode::Summary,
             switch_to_tomorrow_hour: default_switch_to_tomorrow_hour(),
             overnight_end_hour: default_overnight_end_hour(),
         }

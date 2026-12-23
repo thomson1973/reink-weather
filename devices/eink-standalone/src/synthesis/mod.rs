@@ -1,4 +1,5 @@
 pub mod advisories;
+pub mod daily_forecast;
 pub mod fusion;
 pub mod summary_focus;
 
@@ -373,5 +374,7 @@ pub fn synthesize_targets(
             focus,
         },
         segments: all_segments,
+        daily_forecast: None,
+        daily_forecast_location_label: None,
     })
 }

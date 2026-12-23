@@ -21,6 +21,7 @@ import {
   type EinkDevice,
   type EinkDeviceDriverType,
   type EinkOrientation,
+  type EinkRightPanelMode,
   type LocationRef,
   type ScheduleEvent,
   type StandaloneDeployMode,
@@ -195,6 +196,7 @@ export interface ResolvedStandaloneLocation {
   lat: number;
   lon: number;
   cwaDataset3Day?: string;
+  cwaDataset1Week?: string;
 }
 
 export interface StandaloneConfigPayload {
@@ -220,6 +222,7 @@ export interface StandaloneConfigPayload {
     lat: number;
     lon: number;
     cwaDataset3Day: string | null;
+    cwaDataset1Week: string | null;
   };
   providers: {
     primaryProviderId: string | null;
@@ -239,6 +242,7 @@ export interface StandaloneConfigPayload {
   display: {
     forecastHours: number;
     summaryMode: 'smart_day';
+    rightPanelMode: EinkRightPanelMode;
     switchToTomorrowHour: number;
     overnightEndHour: number;
   };
@@ -274,6 +278,7 @@ export interface StandaloneScheduleLocationSnapshot {
   lat: number;
   lon: number;
   cwaDataset3Day: string | null;
+  cwaDataset1Week: string | null;
 }
 
 export interface StandaloneScheduleEventSnapshot {
@@ -456,8 +461,10 @@ export function resolveStandaloneLocation(options: {
     return { error: `地區「${ref.name}」缺少經緯度座標，無法供 Open-Meteo 離線查詢。` };
   }
 
-  const cwaDataset =
-    ref.countryCode === 'TW' ? findCwaCountyDatasets(ref.county)?.threeDay : undefined;
+  const cwaDatasets =
+    ref.countryCode === 'TW' ? findCwaCountyDatasets(ref.county) : undefined;
+  const cwaDataset = cwaDatasets?.threeDay;
+  const cwaDataset1Week = cwaDatasets?.oneWeek;
 
   return {
     id: ref.id,
@@ -468,6 +475,7 @@ export function resolveStandaloneLocation(options: {
     lat: ref.lat,
     lon: ref.lon,
     ...(cwaDataset ? { cwaDataset3Day: cwaDataset } : {}),
+    ...(cwaDataset1Week ? { cwaDataset1Week } : {}),
   };
 }
 
@@ -477,6 +485,7 @@ export function buildStandaloneConfigPayload(params: {
   fbinkBin: string;
   location: ResolvedStandaloneLocation;
   orientation: EinkOrientation;
+  rightPanelMode?: EinkRightPanelMode;
   hours: number;
   refreshIntervalSeconds: number;
   nightSleepEnabled: boolean;
@@ -519,6 +528,7 @@ export function buildStandaloneConfigPayload(params: {
       lat: params.location.lat,
       lon: params.location.lon,
       cwaDataset3Day: params.location.cwaDataset3Day ?? null,
+      cwaDataset1Week: params.location.cwaDataset1Week ?? null,
     },
     providers: {
       primaryProviderId: cwaActive ? 'cwa' : null,
@@ -538,6 +548,7 @@ export function buildStandaloneConfigPayload(params: {
     display: {
       forecastHours: params.hours,
       summaryMode: 'smart_day',
+      rightPanelMode: params.rightPanelMode ?? 'summary',
       switchToTomorrowHour: params.switchToTomorrowHour,
       overnightEndHour: params.overnightEndHour,
     },
@@ -582,6 +593,7 @@ function toScheduleLocationSnapshot(
     lat: loc.lat,
     lon: loc.lon,
     cwaDataset3Day: loc.cwaDataset3Day ?? null,
+    cwaDataset1Week: loc.cwaDataset1Week ?? null,
   };
 }
 
@@ -689,10 +701,10 @@ export function buildScheduleSyncSnapshot(params: {
       continue;
     }
 
-    const cwaDataset =
-      resolvedLoc.countryCode === 'TW'
-        ? findCwaCountyDatasets(resolvedLoc.county)?.threeDay
-        : undefined;
+    const cwaDatasets =
+      resolvedLoc.countryCode === 'TW' ? findCwaCountyDatasets(resolvedLoc.county) : undefined;
+    const cwaDataset = cwaDatasets?.threeDay;
+    const cwaDataset1Week = cwaDatasets?.oneWeek;
 
     resolvedSnapshots.push({
       id: event.id,
@@ -709,6 +721,7 @@ export function buildScheduleSyncSnapshot(params: {
         lat: resolvedLoc.lat,
         lon: resolvedLoc.lon,
         cwaDataset3Day: cwaDataset ?? null,
+        cwaDataset1Week: cwaDataset1Week ?? null,
       },
     });
     syncedEvents.push({
@@ -1502,11 +1515,13 @@ export class StandaloneDeployService {
     let hasCwaApiKey = false;
     let configuredLocationName: string | undefined;
     let configuredOrientation: EinkOrientation | undefined;
+    let configuredRightPanelMode: EinkRightPanelMode | undefined;
     if (hasConfig && kv.CONFIG_B64) {
       try {
         const parsed = JSON.parse(Buffer.from(kv.CONFIG_B64, 'base64').toString('utf8')) as {
           location?: { name?: unknown };
           device?: { orientation?: unknown };
+          display?: { rightPanelMode?: unknown };
           providers?: { cwa?: { apiKey?: unknown } };
         };
         if (typeof parsed.location?.name === 'string' && parsed.location.name.trim()) {
@@ -1515,6 +1530,10 @@ export class StandaloneDeployService {
         const rawOri = parsed.device?.orientation;
         if (rawOri === 'landscape-right' || rawOri === 'landscape-left' || rawOri === 'portrait') {
           configuredOrientation = rawOri;
+        }
+        const rawPanel = parsed.display?.rightPanelMode;
+        if (rawPanel === 'summary' || rawPanel === 'forecast-7d') {
+          configuredRightPanelMode = rawPanel;
         }
         if (typeof parsed.providers?.cwa?.apiKey === 'string' && parsed.providers.cwa.apiKey.trim()) {
           hasCwaApiKey = true;
@@ -1600,6 +1619,7 @@ export class StandaloneDeployService {
       hasCwaApiKey,
       ...(configuredLocationName ? { configuredLocationName } : {}),
       ...(configuredOrientation ? { configuredOrientation } : {}),
+      ...(configuredRightPanelMode ? { configuredRightPanelMode } : {}),
       cwaKeyConfiguredOnServer: this.serverCwaApiKey().trim().length > 0,
       scheduleSynced,
       ...(scheduleSyncedAt ? { scheduleSyncedAt } : {}),
@@ -1731,6 +1751,9 @@ export class StandaloneDeployService {
         lon: resolvedLocation.lon,
         ...(resolvedLocation.cwaDataset3Day
           ? { cwaDataset3Day: resolvedLocation.cwaDataset3Day }
+          : {}),
+        ...(resolvedLocation.cwaDataset1Week
+          ? { cwaDataset1Week: resolvedLocation.cwaDataset1Week }
           : {}),
       },
       syncedEventCount: syncedEvents.length,
@@ -1881,6 +1904,8 @@ export class StandaloneDeployService {
     }
 
     const orientation: EinkOrientation = rawRequest.orientation ?? ctx.device.orientation;
+    const rightPanelMode: EinkRightPanelMode =
+      rawRequest.rightPanelMode ?? ctx.device.rightPanelMode ?? 'summary';
     const hours = rawRequest.hours ?? Math.min(ctx.device.hours, 72);
     const refreshIntervalSeconds =
       rawRequest.refreshIntervalSeconds ?? Math.max(ctx.device.pullIntervalSeconds, 60);
@@ -1898,6 +1923,7 @@ export class StandaloneDeployService {
       fbinkBin: ctx.fbinkBin,
       location: resolvedLocation,
       orientation,
+      rightPanelMode,
       hours,
       refreshIntervalSeconds,
       nightSleepEnabled,

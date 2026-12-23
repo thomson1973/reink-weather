@@ -15,8 +15,10 @@ import RestoreIcon from '@mui/icons-material/Restore';
 import SaveIcon from '@mui/icons-material/Save';
 import ScreenRotationIcon from '@mui/icons-material/ScreenRotation';
 import SendIcon from '@mui/icons-material/Send';
+import ShowChartIcon from '@mui/icons-material/ShowChart';
 import StayCurrentLandscapeIcon from '@mui/icons-material/StayCurrentLandscape';
 import StayCurrentPortraitIcon from '@mui/icons-material/StayCurrentPortrait';
+import SubjectIcon from '@mui/icons-material/Subject';
 import UsbIcon from '@mui/icons-material/Usb';
 import WbIncandescentIcon from '@mui/icons-material/WbIncandescent';
 import WifiIcon from '@mui/icons-material/Wifi';
@@ -63,6 +65,7 @@ import {
   type EinkDeviceStatus,
   type EinkDevicesListResponse,
   type EinkOrientation,
+  type EinkRightPanelMode,
   type UpdateEinkDeviceRequest,
 } from '@weather/shared';
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from 'react';
@@ -104,6 +107,17 @@ const ORIENTATION_LABEL: Record<EinkOrientation, { label: string; shortLabel: st
   'landscape-right': { label: '橫式（USB 在右）', shortLabel: '橫式・USB 右' },
   'landscape-left': { label: '橫式（USB 在左）', shortLabel: '橫式・USB 左' },
   portrait: { label: '直式', shortLabel: '直式' },
+};
+
+const RIGHT_PANEL_LABEL: Record<EinkRightPanelMode, { label: string; description: string }> = {
+  summary: {
+    label: '重點摘要與提醒',
+    description: '顯示今日／明日綜合結論、溫差與帶傘穿搭建議（預設）',
+  },
+  'forecast-7d': {
+    label: '7 日氣溫曲線',
+    description: '顯示未來 7 天高低溫曲線與溫差帶，並以水滴／冰晶（≤12°）／火焰（≥35°）標示重點日',
+  },
 };
 
 interface DeviceSshEndpoint {
@@ -198,6 +212,7 @@ export function EinkDevicesView({ onNotify, onDevicesCountChange }: EinkDevicesV
   const [sshWifiHostInput, setSshWifiHostInput] = useState('');
   const [sshUsbHostInput, setSshUsbHostInput] = useState('');
   const [orientation, setOrientation] = useState<EinkOrientation>('landscape-right');
+  const [rightPanelMode, setRightPanelMode] = useState<EinkRightPanelMode>('summary');
   const [frontlight, setFrontlight] = useState(0);
   const [warmth, setWarmth] = useState<number>(9);
   const [hoursStr, setHoursStr] = useState('36');
@@ -239,6 +254,7 @@ export function EinkDevicesView({ onNotify, onDevicesCountChange }: EinkDevicesV
     setSshUsbHostInput(sshInputs.usb);
     setSelectedHost(device.sshHost ?? endpoints[0]?.host ?? '');
     setOrientation(device.orientation);
+    setRightPanelMode(device.rightPanelMode ?? 'summary');
     setFrontlight(device.frontlight);
     setWarmth(device.warmth ?? 9);
     setHoursStr(String(device.hours));
@@ -414,6 +430,7 @@ export function EinkDevicesView({ onNotify, onDevicesCountChange }: EinkDevicesV
         ? { width: Number(customWidthStr), height: Number(customHeightStr) }
         : {}),
       orientation,
+      rightPanel: rightPanelMode,
       hours: validPreviewHours,
       cacheBuster: previewRevision,
     });
@@ -423,6 +440,7 @@ export function EinkDevicesView({ onNotify, onDevicesCountChange }: EinkDevicesV
     customWidthStr,
     customHeightStr,
     orientation,
+    rightPanelMode,
     validPreviewHours,
     previewRevision,
   ]);
@@ -447,6 +465,7 @@ export function EinkDevicesView({ onNotify, onDevicesCountChange }: EinkDevicesV
           sshWifiHostInput.trim() !== savedSshInputs.wifi ||
           sshUsbHostInput.trim() !== savedSshInputs.usb)) ||
       orientation !== selectedDevice.orientation ||
+      rightPanelMode !== (selectedDevice.rightPanelMode ?? 'summary') ||
       (selectedDevice.capabilities.canFrontlight && frontlight !== selectedDevice.frontlight) ||
       (selectedDevice.capabilities.canWarmth &&
         selectedDevice.warmth !== undefined &&
@@ -572,6 +591,7 @@ export function EinkDevicesView({ onNotify, onDevicesCountChange }: EinkDevicesV
             }
           : {}),
         orientation,
+        rightPanelMode,
         hours: parsedHours,
         ...(selectedDevice.capabilities.canFrontlight ? { frontlight } : {}),
         ...(selectedDevice.capabilities.canWarmth ? { warmth } : {}),
@@ -616,6 +636,7 @@ export function EinkDevicesView({ onNotify, onDevicesCountChange }: EinkDevicesV
       const result = await pushEinkDevice(selectedDevice.id, {
         host: selectedHost,
         orientation,
+        rightPanelMode,
         hours: validPreviewHours,
         refresh: refreshUpstreamOnPush,
         preventSleep: preventSleepOnPush,
@@ -646,6 +667,7 @@ export function EinkDevicesView({ onNotify, onDevicesCountChange }: EinkDevicesV
         ...(selectedDevice.capabilities.canWarmth ? { warmth } : {}),
         pushAfter: pushAfterKiosk,
         orientation,
+        rightPanelMode,
         hours: validPreviewHours,
         refresh: refreshUpstreamOnPush,
       });
@@ -1516,6 +1538,41 @@ export function EinkDevicesView({ onNotify, onDevicesCountChange }: EinkDevicesV
                       </Typography>
                     </Box>
 
+                    <Box>
+                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                        輔助面板顯示內容（右側／直式中段區域）
+                      </Typography>
+                      <ToggleButtonGroup
+                        exclusive
+                        fullWidth
+                        size="small"
+                        color="primary"
+                        value={rightPanelMode}
+                        aria-label="選擇輔助面板內容"
+                        onChange={(_, next: EinkRightPanelMode | null) => {
+                          if (next) {
+                            setRightPanelMode(next);
+                          }
+                        }}
+                      >
+                        <ToggleButton value="summary" disabled={actionBusy}>
+                          <SubjectIcon fontSize="small" sx={{ mr: 0.5 }} />
+                          重點摘要與提醒（預設）
+                        </ToggleButton>
+                        <ToggleButton value="forecast-7d" disabled={actionBusy}>
+                          <ShowChartIcon fontSize="small" sx={{ mr: 0.5 }} />
+                          7 日氣溫曲線
+                        </ToggleButton>
+                      </ToggleButtonGroup>
+                      <Typography
+                        variant="caption"
+                        color="text.secondary"
+                        sx={{ display: 'block', mt: 0.75 }}
+                      >
+                        {RIGHT_PANEL_LABEL[rightPanelMode].description}
+                      </Typography>
+                    </Box>
+
                     <Divider />
 
                     <Stack direction={{ xs: 'column', sm: 'row' }} spacing={2}>
@@ -1724,6 +1781,7 @@ export function EinkDevicesView({ onNotify, onDevicesCountChange }: EinkDevicesV
         device={selectedDevice}
         selectedHost={selectedHost}
         orientation={orientation}
+        rightPanelMode={rightPanelMode}
         hours={validPreviewHours}
         frontlight={frontlight}
         warmth={caps.canWarmth ? warmth : undefined}

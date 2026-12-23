@@ -1,4 +1,7 @@
 export {
+  DAILY_ALERT_COLD_THRESHOLD_C,
+  DAILY_ALERT_HEAT_THRESHOLD_C,
+  DAILY_ALERT_RAIN_PROB_THRESHOLD,
   KINDLE_LANDSCAPE_HEIGHT,
   KINDLE_LANDSCAPE_WIDTH,
   KINDLE_ORIENTATIONS,
@@ -7,6 +10,8 @@ export {
   consolidateKindleDisplaySegments,
   renderKindleWeatherSvg,
   renderKindleWeatherSvg as renderEinkWeatherSvg,
+  resolveDailyAlertBadge,
+  type DailyAlertBadgeKind,
   type KindleDisplaySegment,
   type KindleOrientation,
   type KindleRenderFooterStatus,
