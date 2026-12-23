@@ -44,6 +44,7 @@ import {
   findTaiwanTownshipsByCounty,
   type EinkDeviceResponse,
   type EinkOrientation,
+  type EinkRightPanelMode,
   type LocationRef,
   type StandaloneDeployMode,
   type StandaloneDeployResponse,
@@ -68,6 +69,7 @@ export interface EinkStandalonePanelProps {
   device: EinkDeviceResponse;
   selectedHost: string;
   orientation: EinkOrientation;
+  rightPanelMode?: EinkRightPanelMode;
   hours: number;
   frontlight: number;
   warmth?: number;
@@ -156,6 +158,7 @@ export function EinkStandalonePanel({
   device,
   selectedHost,
   orientation,
+  rightPanelMode,
   hours,
   frontlight,
   warmth,
@@ -399,6 +402,7 @@ export function EinkStandalonePanel({
         mode: deployMode,
         ...effectiveLocationParams,
         orientation,
+        rightPanelMode: rightPanelMode ?? device.rightPanelMode ?? 'summary',
         hours: Math.min(hours, 72),
         refreshIntervalSeconds: prodInterval,
         nightSleepEnabled,

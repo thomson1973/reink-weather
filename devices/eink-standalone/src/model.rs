@@ -77,6 +77,34 @@ pub enum SummaryMode {
     FullRange,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum RightPanelMode {
+    #[default]
+    #[serde(rename = "summary")]
+    Summary,
+    #[serde(rename = "forecast-7d")]
+    Forecast7d,
+}
+
+impl RightPanelMode {
+    pub fn parse(raw: &str) -> Result<Self, String> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "summary" => Ok(Self::Summary),
+            "forecast-7d" => Ok(Self::Forecast7d),
+            other => Err(format!(
+                "Unsupported rightPanelMode \"{other}\" (expected summary or forecast-7d)"
+            )),
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Summary => "summary",
+            Self::Forecast7d => "forecast-7d",
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SummaryFocusDay {
@@ -248,12 +276,31 @@ pub struct DateRange {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct DailyForecastPoint {
+    pub date: String,
+    pub temp_min_c: f64,
+    pub temp_max_c: f64,
+    pub condition: WeatherCondition,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub weather_text: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub precipitation_probability: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SynthesizedForecastResponse {
     pub generated_at: String,
     pub date_range: DateRange,
     pub resolved_by: String,
     pub summary: SynthesizedForecastSummary,
     pub segments: Vec<SynthesizedForecastSegment>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_forecast: Option<Vec<DailyForecastPoint>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub daily_forecast_location_label: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]

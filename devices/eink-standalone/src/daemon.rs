@@ -14,12 +14,14 @@ use crate::kobo::{
     AgentLogger, DEFAULT_PID_FILE, acquire_pid_file, check_escape_hatch, clear_wakealarm,
     install_signal_handlers, is_termination_requested, remove_pid_file,
 };
-use crate::model::{LocationRef, ProviderFetchOutcome, SummaryMode, SynthesizedForecastResponse};
+use crate::model::{
+    LocationRef, ProviderFetchOutcome, RightPanelMode, SummaryMode, SynthesizedForecastResponse,
+};
 use crate::platform::{
     ConfigReloadWatcher, PlatformBackend, PlatformSleepOutcome, create_platform_backend,
     default_paths_for_platform, perform_platform_safe_restore, sleep_until_next_with_platform,
 };
-use crate::providers::fetch_providers_for_locations;
+use crate::providers::{fetch_daily_forecast_for_location, fetch_providers_for_locations};
 use crate::render::boot_guard_svg::{BootGuardRenderOptions, compute_boot_guard_hitboxes};
 use crate::render::weather_svg::WeatherRenderOptions;
 use crate::render::{
@@ -519,7 +521,7 @@ pub fn fetch_and_synthesize_forecast_with_fetcher(
         ..SynthesisEngineOptions::default()
     };
 
-    let forecast = synthesize_targets(
+    let mut forecast = synthesize_targets(
         &SynthesizeTargetsInput {
             targets: &targets,
             provider_configs: &[],
@@ -534,6 +536,32 @@ pub fn fetch_and_synthesize_forecast_with_fetcher(
         },
         &synth_opts,
     )?;
+
+    if config.display.right_panel_mode == RightPanelMode::Forecast7d {
+        let default_outcomes = outcomes_by_loc
+            .get(&resolution.effective_default.id)
+            .map(Vec::as_slice)
+            .unwrap_or(&empty_outcomes);
+        let focus_target_day = forecast.summary.focus.as_ref().map(|f| f.target_day);
+        let focus_start_time = forecast
+            .summary
+            .focus
+            .as_ref()
+            .map(|f| f.start_time.as_str());
+        let daily_points = fetch_daily_forecast_for_location(
+            config,
+            &resolution.effective_default,
+            default_outcomes,
+            http,
+            now,
+            focus_target_day,
+            focus_start_time,
+        );
+        if !daily_points.is_empty() {
+            forecast.daily_forecast = Some(daily_points);
+            forecast.daily_forecast_location_label = Some(resolution.effective_default.name.clone());
+        }
+    }
 
     // Preserve unique-location order when returning provider outcomes for telemetry/CLI summary
     let mut flat_outcomes = Vec::new();
@@ -1261,6 +1289,7 @@ pub fn run_daemon(opts: DaemonOptions) -> Result<(), String> {
                 };
                 let render_opts = WeatherRenderOptions {
                     orientation,
+                    right_panel_mode: config.display.right_panel_mode,
                     preview: false,
                     spec: spec.clone(),
                     font_family: fonts.css_font_family.clone(),

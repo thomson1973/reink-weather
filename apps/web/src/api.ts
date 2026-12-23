@@ -51,6 +51,7 @@ import {
   type EinkDeviceStatus,
   type EinkDevicesListResponse,
   type EinkOrientation,
+  type EinkRightPanelMode,
   type EventSource,
   type HealthResponse,
   type KindleDeviceStatus,
@@ -437,6 +438,7 @@ export async function stopKindlePullMode(
 
 export interface KindlePreviewUrlOptions {
   orientation?: KindleOrientation;
+  rightPanel?: EinkRightPanelMode;
   hours?: number;
   locationId?: string;
   refresh?: boolean;
@@ -447,6 +449,7 @@ export function buildKindlePreviewUrl(options: KindlePreviewUrlOptions = {}): st
   const query = buildQueryString({
     preview: true,
     orientation: options.orientation,
+    rightPanel: options.rightPanel,
     hours: options.hours !== undefined ? String(options.hours) : undefined,
     locationId: options.locationId,
     refresh: options.refresh ? true : undefined,
@@ -613,6 +616,7 @@ export interface EinkPreviewUrlOptions {
   width?: number;
   height?: number;
   orientation?: EinkOrientation;
+  rightPanel?: EinkRightPanelMode;
   hours?: number;
   locationId?: string;
   refresh?: boolean;
@@ -627,6 +631,7 @@ export function buildEinkPreviewUrl(options: EinkPreviewUrlOptions = {}): string
     height: options.height !== undefined ? String(options.height) : undefined,
     preview: true,
     orientation: options.orientation,
+    rightPanel: options.rightPanel,
     hours: options.hours !== undefined ? String(options.hours) : undefined,
     locationId: options.locationId,
     refresh: options.refresh ? true : undefined,

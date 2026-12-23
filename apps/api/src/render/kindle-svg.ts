@@ -4,7 +4,9 @@ import {
   KINDLE_ORIENTATIONS,
   findEinkDeviceProfileById,
   getDefaultEinkDeviceProfile,
+  type DailyForecastPoint,
   type EinkDeviceProfileId,
+  type EinkRightPanelMode,
   type KindleOrientation,
   type KindlePullState,
   type KindleRenderMode,
@@ -13,7 +15,13 @@ import {
   type SynthesizedForecastSummaryFocus,
   type WeatherCondition,
 } from '@weather/shared';
-import { renderDropletIcon, renderUmbrellaIcon, renderWeatherIcon } from './kindle-icons.js';
+import {
+  renderDropletIcon,
+  renderFlameIcon,
+  renderSnowflakeIcon,
+  renderUmbrellaIcon,
+  renderWeatherIcon,
+} from './kindle-icons.js';
 
 export const KINDLE_PORTRAIT_WIDTH = 1236;
 export const KINDLE_PORTRAIT_HEIGHT = 1648;
@@ -42,6 +50,8 @@ export interface KindleRenderFooterStatus {
 export interface KindleRenderOptions {
   /** 螢幕擺放方向；預設 landscape-right（橫式、USB 孔在右側） */
   orientation?: KindleOrientation;
+  /** 右側（直式為中段）輔助面板模式；預設 summary（重點摘要與提醒），可切換為 forecast-7d（7 日氣溫曲線） */
+  rightPanelMode?: EinkRightPanelMode;
   /** 若為 true，橫式不旋轉成裝置直式像素，方便在桌面瀏覽器直接正向預覽 */
   preview?: boolean;
   /** 自訂字型家族名稱 */
@@ -71,6 +81,519 @@ export interface RenderedKindleSvg {
 export interface KindleDisplaySegment extends SynthesizedForecastSegment {
   /** 是否為 Kindle 展示層合併後的深夜區段（00:00–06:00） */
   isOvernightMerged?: boolean;
+}
+
+/** 7 日趨勢圖單日極端／降雨標記（優先序：雨滴 > 冰 ≤12°C > 火 ≥35°C） */
+export type DailyAlertBadgeKind = 'rain' | 'cold' | 'heat' | null;
+
+export const DAILY_ALERT_RAIN_PROB_THRESHOLD = 50;
+export const DAILY_ALERT_COLD_THRESHOLD_C = 12;
+export const DAILY_ALERT_HEAT_THRESHOLD_C = 35;
+
+/**
+ * 判斷 7 日趨勢圖單日頂部提示圖示：
+ * 1. 下雨預報優先（降雨機率 ≥ 50% 或天氣現象為降雨／大雨／雷雨）→ 水滴
+ * 2. 低溫 ≤ 12°C（依顯示四捨五入整數）→ 冰晶
+ * 3. 高溫 ≥ 35°C（依顯示四捨五入整數）→ 火焰
+ * 4. 其餘平穩乾燥日 → 不顯示圖示，維持畫面清爽
+ */
+export function resolveDailyAlertBadge(day: DailyForecastPoint): DailyAlertBadgeKind {
+  const isRainCondition =
+    day.condition === 'rain' ||
+    day.condition === 'heavy_rain' ||
+    day.condition === 'thunderstorm';
+  const isRainProb =
+    day.precipitationProbability !== undefined &&
+    day.precipitationProbability >= DAILY_ALERT_RAIN_PROB_THRESHOLD;
+  if (isRainCondition || isRainProb) {
+    return 'rain';
+  }
+  if (Math.round(day.tempMinC) <= DAILY_ALERT_COLD_THRESHOLD_C) {
+    return 'cold';
+  }
+  if (Math.round(day.tempMaxC) >= DAILY_ALERT_HEAT_THRESHOLD_C) {
+    return 'heat';
+  }
+  return null;
+}
+
+function renderDailyAlertBadgeIcon(
+  kind: DailyAlertBadgeKind,
+  x: number,
+  y: number,
+  size: number,
+): string {
+  switch (kind) {
+    case 'rain':
+      return renderDropletIcon(x, y, size, '#000000');
+    case 'cold':
+      return renderSnowflakeIcon(x, y, size, '#000000');
+    case 'heat':
+      return renderFlameIcon(x, y, size, '#000000');
+    default:
+      return '';
+  }
+}
+
+interface CurvePoint {
+  x: number;
+  y: number;
+}
+
+/**
+ * Fritsch–Carlson 單調三次樣條（Monotone Cubic Hermite）斜率計算：
+ * 曲線平滑自然且絕不在轉折點產生過衝（overshoot），確保最高／最低點精準落於真實溫度高度。
+ */
+function computeMonotoneTangents(points: readonly CurvePoint[]): number[] {
+  const n = points.length;
+  if (n < 2) {
+    return new Array(n).fill(0);
+  }
+
+  const dx: number[] = [];
+  const secant: number[] = [];
+  for (let i = 0; i < n - 1; i += 1) {
+    const stepX = points[i + 1]!.x - points[i]!.x;
+    dx.push(stepX);
+    secant.push(stepX === 0 ? 0 : (points[i + 1]!.y - points[i]!.y) / stepX);
+  }
+
+  const tangents = new Array<number>(n).fill(0);
+  tangents[0] = secant[0]!;
+  tangents[n - 1] = secant[n - 2]!;
+
+  for (let i = 1; i < n - 1; i += 1) {
+    const prev = secant[i - 1]!;
+    const next = secant[i]!;
+    if (prev * next <= 0) {
+      tangents[i] = 0;
+    } else {
+      const avg = (prev + next) / 2;
+      const limit = 3 * Math.min(Math.abs(prev), Math.abs(next));
+      tangents[i] = Math.max(-limit, Math.min(limit, avg));
+    }
+  }
+
+  // 邊界切線同樣限制倍率，避免首尾段劇烈甩尾
+  if (Math.abs(tangents[0]!) > 3 * Math.abs(secant[0]!)) {
+    tangents[0] = 3 * secant[0]!;
+  }
+  if (Math.abs(tangents[n - 1]!) > 3 * Math.abs(secant[n - 2]!)) {
+    tangents[n - 1] = 3 * secant[n - 2]!;
+  }
+
+  return tangents;
+}
+
+function appendCubicSegments(
+  points: readonly CurvePoint[],
+  tangents: readonly number[],
+  reverse: boolean,
+): string[] {
+  const cmds: string[] = [];
+  const n = points.length;
+  if (n < 2) {
+    return cmds;
+  }
+
+  if (!reverse) {
+    for (let i = 0; i < n - 1; i += 1) {
+      const p0 = points[i]!;
+      const p1 = points[i + 1]!;
+      const h = p1.x - p0.x;
+      const cp1x = p0.x + h / 3;
+      const cp1y = p0.y + (tangents[i]! * h) / 3;
+      const cp2x = p1.x - h / 3;
+      const cp2y = p1.y - (tangents[i + 1]! * h) / 3;
+      cmds.push(
+        `C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p1.x.toFixed(1)} ${p1.y.toFixed(1)}`,
+      );
+    }
+  } else {
+    for (let i = n - 1; i > 0; i -= 1) {
+      const p1 = points[i]!;
+      const p0 = points[i - 1]!;
+      const h = p1.x - p0.x;
+      const cp1x = p1.x - h / 3;
+      const cp1y = p1.y - (tangents[i]! * h) / 3;
+      const cp2x = p0.x + h / 3;
+      const cp2y = p0.y + (tangents[i - 1]! * h) / 3;
+      cmds.push(
+        `C ${cp1x.toFixed(1)} ${cp1y.toFixed(1)}, ${cp2x.toFixed(1)} ${cp2y.toFixed(1)}, ${p0.x.toFixed(1)} ${p0.y.toFixed(1)}`,
+      );
+    }
+  }
+
+  return cmds;
+}
+
+function buildSmoothCurvePath(points: readonly CurvePoint[]): string {
+  if (points.length === 0) return '';
+  const first = points[0]!;
+  if (points.length === 1) {
+    return `M ${first.x.toFixed(1)} ${first.y.toFixed(1)}`;
+  }
+  const tangents = computeMonotoneTangents(points);
+  const segs = appendCubicSegments(points, tangents, false);
+  return `M ${first.x.toFixed(1)} ${first.y.toFixed(1)} ${segs.join(' ')}`;
+}
+
+function buildSmoothBandPath(
+  highPoints: readonly CurvePoint[],
+  lowPoints: readonly CurvePoint[],
+): string {
+  if (highPoints.length < 2 || highPoints.length !== lowPoints.length) {
+    return '';
+  }
+  const highTangents = computeMonotoneTangents(highPoints);
+  const lowTangents = computeMonotoneTangents(lowPoints);
+  const highFirst = highPoints[0]!;
+  const lowLast = lowPoints[lowPoints.length - 1]!;
+  const topSegs = appendCubicSegments(highPoints, highTangents, false);
+  const bottomSegs = appendCubicSegments(lowPoints, lowTangents, true);
+  return [
+    `M ${highFirst.x.toFixed(1)} ${highFirst.y.toFixed(1)}`,
+    ...topSegs,
+    `L ${lowLast.x.toFixed(1)} ${lowLast.y.toFixed(1)}`,
+    ...bottomSegs,
+    'Z',
+  ].join(' ');
+}
+
+function parseDateKeyParts(dateKey: string): {
+  year: number;
+  month: number;
+  day: number;
+  weekday: number;
+  dayNumber: number;
+} | null {
+  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateKey.trim());
+  if (!m) {
+    return null;
+  }
+  const year = Number(m[1]);
+  const month = Number(m[2]);
+  const day = Number(m[3]);
+  const utcMs = Date.UTC(year, month - 1, day);
+  const d = new Date(utcMs);
+  return {
+    year,
+    month,
+    day,
+    weekday: d.getUTCDay(),
+    dayNumber: Math.floor(utcMs / 86_400_000),
+  };
+}
+
+function formatDailyChartDayLabel(
+  dateKey: string,
+  referenceIso: string,
+  index: number,
+): { label: string; isAnchorDay: boolean } {
+  const parsed = parseDateKeyParts(dateKey);
+  if (!parsed) {
+    return { label: dateKey.slice(5), isAnchorDay: index === 0 };
+  }
+  const ref = getTaipeiParts(referenceIso);
+  if (ref) {
+    const diff = parsed.dayNumber - ref.dayNumber;
+    if (diff === 0) {
+      return { label: '今天', isAnchorDay: true };
+    }
+    if (diff === 1 && index === 0) {
+      return { label: '明天', isAnchorDay: true };
+    }
+  }
+  return { label: WEEKDAY_ZH[parsed.weekday]!, isAnchorDay: index === 0 };
+}
+
+function computeTemperatureScale(days: readonly DailyForecastPoint[]): {
+  scaleMin: number;
+  scaleMax: number;
+} {
+  let minT = Number.POSITIVE_INFINITY;
+  let maxT = Number.NEGATIVE_INFINITY;
+  for (const day of days) {
+    if (day.tempMinC < minT) minT = day.tempMinC;
+    if (day.tempMaxC > maxT) maxT = day.tempMaxC;
+  }
+  const MIN_SPAN = 6;
+  const span = maxT - minT;
+  if (span < MIN_SPAN) {
+    const pad = (MIN_SPAN - span) / 2;
+    return { scaleMin: minT - pad, scaleMax: maxT + pad };
+  }
+  return { scaleMin: minT, scaleMax: maxT };
+}
+
+function buildDailyForecastCardTitle(
+  forecast: SynthesizedForecastResponse,
+  dayCount: number,
+  maxLocationUnits: number,
+): string {
+  const count = dayCount > 0 ? dayCount : 7;
+  const locLabel = forecast.dailyForecastLocationLabel?.trim();
+  const showLocation =
+    Boolean(locLabel) &&
+    (forecast.resolvedBy !== 'default' || locLabel !== forecast.summary.locationLabel.trim());
+  if (showLocation && locLabel) {
+    return `未來 ${count} 日 · ${truncateText(locLabel, maxLocationUnits)}`;
+  }
+  return `未來 ${count} 日氣溫`;
+}
+
+function renderLandscapeDailyForecastCard(
+  forecast: SynthesizedForecastResponse,
+  fontFamily: string,
+): string {
+  const days = (forecast.dailyForecast ?? []).slice(0, 7);
+  const parts: string[] = [];
+
+  // 白底高對比卡片，讓中間灰階溫差帶（#DFDFDF）在黑白電子紙上更鮮明
+  parts.push(
+    '<rect x="1036" y="182" width="556" height="360" rx="20" fill="#FFFFFF" stroke="#000000" stroke-width="3"/>',
+  );
+
+  const dayCountTitle = buildDailyForecastCardTitle(forecast, days.length, 7.5);
+  parts.push(
+    `<text x="1066" y="226" font-family="${fontFamily}" font-size="25" font-weight="700" fill="#000000">${escapeXml(dayCountTitle)}</text>`,
+  );
+
+  // 右上極簡圖例：● 高溫  ○ 低溫
+  parts.push('<circle cx="1434" cy="218" r="4.5" fill="#000000"/>');
+  parts.push(
+    `<text x="1445" y="224" font-family="${fontFamily}" font-size="18" font-weight="700" fill="#111111">高溫</text>`,
+  );
+  parts.push(
+    '<circle cx="1508" cy="218" r="4.5" fill="#FFFFFF" stroke="#444444" stroke-width="2"/>',
+  );
+  parts.push(
+    `<text x="1519" y="224" font-family="${fontFamily}" font-size="18" font-weight="500" fill="#555555">低溫</text>`,
+  );
+  parts.push('<line x1="1066" y1="242" x2="1562" y2="242" stroke="#000000" stroke-width="2"/>');
+
+  if (days.length === 0) {
+    parts.push(
+      `<text x="1314" y="400" text-anchor="middle" font-family="${fontFamily}" font-size="24" font-weight="500" fill="#555555">目前尚無多日預報資料</text>`,
+    );
+    return parts.join('\n');
+  }
+
+  const plotLeft = 1094;
+  const plotRight = 1534;
+  const curveTopY = 342;
+  const curveBottomY = 492;
+  const { scaleMin, scaleMax } = computeTemperatureScale(days);
+  const tempToY = (tempC: number): number =>
+    curveBottomY - ((tempC - scaleMin) / (scaleMax - scaleMin)) * (curveBottomY - curveTopY);
+
+  const highPoints: CurvePoint[] = [];
+  const lowPoints: CurvePoint[] = [];
+
+  for (let i = 0; i < days.length; i += 1) {
+    const day = days[i]!;
+    const cx =
+      days.length === 1
+        ? (plotLeft + plotRight) / 2
+        : plotLeft + (i * (plotRight - plotLeft)) / (days.length - 1);
+    highPoints.push({ x: cx, y: tempToY(day.tempMaxC) });
+    lowPoints.push({ x: cx, y: tempToY(day.tempMinC) });
+  }
+
+  // 1. 頂部星期標籤與優先序提示小圖示（水滴 > 冰 ≤12° > 火 ≥35°）
+  for (let i = 0; i < days.length; i += 1) {
+    const day = days[i]!;
+    const cx = highPoints[i]!.x;
+    const { label, isAnchorDay } = formatDailyChartDayLabel(day.date, forecast.generatedAt, i);
+    parts.push(
+      `<text x="${cx.toFixed(1)}" y="270" text-anchor="middle" font-family="${fontFamily}" font-size="20" font-weight="${isAnchorDay ? 700 : 600}" fill="${isAnchorDay ? '#000000' : '#444444'}">${escapeXml(label)}</text>`,
+    );
+
+    const badge = resolveDailyAlertBadge(day);
+    if (badge) {
+      parts.push(renderDailyAlertBadgeIcon(badge, cx - 12, 279, 24));
+    }
+
+    // 淡灰垂直背景基準線
+    parts.push(
+      `<line x1="${cx.toFixed(1)}" y1="${curveTopY - 8}" x2="${cx.toFixed(1)}" y2="${curveBottomY + 8}" stroke="#E4E4E4" stroke-width="1.2" stroke-dasharray="3 4"/>`,
+    );
+  }
+
+  // 2. 高低溫差灰階填滿區間帶（Area Ribbon）
+  if (days.length >= 2) {
+    const bandPath = buildSmoothBandPath(highPoints, lowPoints);
+    if (bandPath) {
+      parts.push(`<path d="${bandPath}" fill="#DFDFDF" stroke="none"/>`);
+    }
+  }
+
+  // 3. 每日高低溫垂直連桿（強化日夜溫差視覺幅度）
+  for (let i = 0; i < days.length; i += 1) {
+    const hi = highPoints[i]!;
+    const lo = lowPoints[i]!;
+    parts.push(
+      `<line x1="${hi.x.toFixed(1)}" y1="${hi.y.toFixed(1)}" x2="${lo.x.toFixed(1)}" y2="${lo.y.toFixed(1)}" stroke="#888888" stroke-width="1.8"/>`,
+    );
+  }
+
+  // 4. 低溫虛線曲線 & 高溫粗實線曲線
+  if (days.length >= 2) {
+    const lowPath = buildSmoothCurvePath(lowPoints);
+    const highPath = buildSmoothCurvePath(highPoints);
+    parts.push(
+      `<path d="${lowPath}" fill="none" stroke="#444444" stroke-width="2.8" stroke-dasharray="6 4" stroke-linecap="round"/>`,
+    );
+    parts.push(
+      `<path d="${highPath}" fill="none" stroke="#000000" stroke-width="3.6" stroke-linecap="round"/>`,
+    );
+  }
+
+  // 5. 數據節點與溫度數字標註
+  for (let i = 0; i < days.length; i += 1) {
+    const day = days[i]!;
+    const hi = highPoints[i]!;
+    const lo = lowPoints[i]!;
+    const maxLabel = `${Math.round(day.tempMaxC)}°`;
+    const minLabel = `${Math.round(day.tempMinC)}°`;
+
+    parts.push(
+      `<circle cx="${hi.x.toFixed(1)}" cy="${hi.y.toFixed(1)}" r="5.5" fill="#000000" stroke="#FFFFFF" stroke-width="1.5"/>`,
+    );
+    parts.push(
+      `<circle cx="${lo.x.toFixed(1)}" cy="${lo.y.toFixed(1)}" r="4.8" fill="#FFFFFF" stroke="#333333" stroke-width="2.4"/>`,
+    );
+    parts.push(
+      `<text x="${hi.x.toFixed(1)}" y="${(hi.y - 13).toFixed(1)}" text-anchor="middle" font-family="${fontFamily}" font-size="21" font-weight="700" fill="#000000">${escapeXml(maxLabel)}</text>`,
+    );
+    parts.push(
+      `<text x="${lo.x.toFixed(1)}" y="${(lo.y + 25).toFixed(1)}" text-anchor="middle" font-family="${fontFamily}" font-size="20" font-weight="600" fill="#444444">${escapeXml(minLabel)}</text>`,
+    );
+  }
+
+  return parts.join('\n');
+}
+
+function renderPortraitDailyForecastCard(
+  forecast: SynthesizedForecastResponse,
+  fontFamily: string,
+): string {
+  const days = (forecast.dailyForecast ?? []).slice(0, 7);
+  const parts: string[] = [];
+
+  parts.push(
+    '<rect x="56" y="516" width="1124" height="206" rx="18" fill="#FFFFFF" stroke="#000000" stroke-width="2.5"/>',
+  );
+
+  const dayCountTitle = buildDailyForecastCardTitle(forecast, days.length, 16);
+  parts.push(
+    `<text x="86" y="548" font-family="${fontFamily}" font-size="22" font-weight="700" fill="#000000">${escapeXml(dayCountTitle)}</text>`,
+  );
+  parts.push('<circle cx="1028" cy="541" r="4.5" fill="#000000"/>');
+  parts.push(
+    `<text x="1039" y="547" font-family="${fontFamily}" font-size="18" font-weight="700" fill="#111111">高溫</text>`,
+  );
+  parts.push(
+    '<circle cx="1100" cy="541" r="4.5" fill="#FFFFFF" stroke="#444444" stroke-width="2"/>',
+  );
+  parts.push(
+    `<text x="1111" y="547" font-family="${fontFamily}" font-size="18" font-weight="500" fill="#555555">低溫</text>`,
+  );
+  parts.push('<line x1="86" y1="558" x2="1150" y2="558" stroke="#DDDDDD" stroke-width="1.5"/>');
+
+  if (days.length === 0) {
+    parts.push(
+      `<text x="618" y="650" text-anchor="middle" font-family="${fontFamily}" font-size="24" font-weight="500" fill="#555555">目前尚無多日預報資料</text>`,
+    );
+    return parts.join('\n');
+  }
+
+  const plotLeft = 132;
+  const plotRight = 1104;
+  const curveTopY = 622;
+  const curveBottomY = 684;
+  const { scaleMin, scaleMax } = computeTemperatureScale(days);
+  const tempToY = (tempC: number): number =>
+    curveBottomY - ((tempC - scaleMin) / (scaleMax - scaleMin)) * (curveBottomY - curveTopY);
+
+  const highPoints: CurvePoint[] = [];
+  const lowPoints: CurvePoint[] = [];
+  for (let i = 0; i < days.length; i += 1) {
+    const day = days[i]!;
+    const cx =
+      days.length === 1
+        ? (plotLeft + plotRight) / 2
+        : plotLeft + (i * (plotRight - plotLeft)) / (days.length - 1);
+    highPoints.push({ x: cx, y: tempToY(day.tempMaxC) });
+    lowPoints.push({ x: cx, y: tempToY(day.tempMinC) });
+  }
+
+  // 星期與同行小提示圖示（直式卡片寬裕、高度偏扁，並排置中節省垂直空間）
+  for (let i = 0; i < days.length; i += 1) {
+    const day = days[i]!;
+    const cx = highPoints[i]!.x;
+    const { label, isAnchorDay } = formatDailyChartDayLabel(day.date, forecast.generatedAt, i);
+    const badge = resolveDailyAlertBadge(day);
+
+    if (badge) {
+      parts.push(
+        `<text x="${(cx - 10).toFixed(1)}" y="584" text-anchor="middle" font-family="${fontFamily}" font-size="20" font-weight="${isAnchorDay ? 700 : 600}" fill="${isAnchorDay ? '#000000' : '#444444'}">${escapeXml(label)}</text>`,
+      );
+      parts.push(renderDailyAlertBadgeIcon(badge, cx + 14, 567, 19));
+    } else {
+      parts.push(
+        `<text x="${cx.toFixed(1)}" y="584" text-anchor="middle" font-family="${fontFamily}" font-size="20" font-weight="${isAnchorDay ? 700 : 600}" fill="${isAnchorDay ? '#000000' : '#444444'}">${escapeXml(label)}</text>`,
+      );
+    }
+
+    parts.push(
+      `<line x1="${cx.toFixed(1)}" y1="${curveTopY - 6}" x2="${cx.toFixed(1)}" y2="${curveBottomY + 6}" stroke="#E4E4E4" stroke-width="1.2" stroke-dasharray="3 4"/>`,
+    );
+  }
+
+  if (days.length >= 2) {
+    const bandPath = buildSmoothBandPath(highPoints, lowPoints);
+    if (bandPath) {
+      parts.push(`<path d="${bandPath}" fill="#DFDFDF" stroke="none"/>`);
+    }
+  }
+
+  for (let i = 0; i < days.length; i += 1) {
+    const hi = highPoints[i]!;
+    const lo = lowPoints[i]!;
+    parts.push(
+      `<line x1="${hi.x.toFixed(1)}" y1="${hi.y.toFixed(1)}" x2="${lo.x.toFixed(1)}" y2="${lo.y.toFixed(1)}" stroke="#888888" stroke-width="1.6"/>`,
+    );
+  }
+
+  if (days.length >= 2) {
+    parts.push(
+      `<path d="${buildSmoothCurvePath(lowPoints)}" fill="none" stroke="#444444" stroke-width="2.6" stroke-dasharray="6 4" stroke-linecap="round"/>`,
+    );
+    parts.push(
+      `<path d="${buildSmoothCurvePath(highPoints)}" fill="none" stroke="#000000" stroke-width="3.4" stroke-linecap="round"/>`,
+    );
+  }
+
+  for (let i = 0; i < days.length; i += 1) {
+    const day = days[i]!;
+    const hi = highPoints[i]!;
+    const lo = lowPoints[i]!;
+    parts.push(
+      `<circle cx="${hi.x.toFixed(1)}" cy="${hi.y.toFixed(1)}" r="5" fill="#000000" stroke="#FFFFFF" stroke-width="1.5"/>`,
+    );
+    parts.push(
+      `<circle cx="${lo.x.toFixed(1)}" cy="${lo.y.toFixed(1)}" r="4.5" fill="#FFFFFF" stroke="#333333" stroke-width="2.2"/>`,
+    );
+    parts.push(
+      `<text x="${hi.x.toFixed(1)}" y="${(hi.y - 11).toFixed(1)}" text-anchor="middle" font-family="${fontFamily}" font-size="20" font-weight="700" fill="#000000">${Math.round(day.tempMaxC)}°</text>`,
+    );
+    parts.push(
+      `<text x="${lo.x.toFixed(1)}" y="${(lo.y + 23).toFixed(1)}" text-anchor="middle" font-family="${fontFamily}" font-size="19" font-weight="600" fill="#444444">${Math.round(day.tempMinC)}°</text>`,
+    );
+  }
+
+  return parts.join('\n');
 }
 
 const DEFAULT_FONT_FAMILY =
@@ -630,6 +1153,7 @@ function renderLandscapeContent(
   fontFamily: string,
   deviceFooter: KindleRenderFooterStatus | undefined,
   fallbackFooterLabel: string,
+  rightPanelMode: EinkRightPanelMode,
 ): string {
   const W = KINDLE_LANDSCAPE_WIDTH;
   const H = KINDLE_LANDSCAPE_HEIGHT;
@@ -759,33 +1283,37 @@ function renderLandscapeContent(
     `<text x="740" y="488" font-family="${fontFamily}" font-size="30" font-weight="700" fill="${umbrellaTextColor}">${escapeXml(umbrellaLabel)}</text>`,
   );
 
-  // 右側摘要與提醒卡
-  parts.push(
-    '<rect x="1036" y="182" width="556" height="360" rx="20" fill="#F2F2F2" stroke="#000000" stroke-width="3"/>',
-  );
-  parts.push(
-    `<text x="1068" y="230" font-family="${fontFamily}" font-size="26" font-weight="700" fill="#000000">重點摘要與提醒</text>`,
-  );
-  parts.push('<line x1="1068" y1="248" x2="1560" y2="248" stroke="#000000" stroke-width="2"/>');
-
-  let rightY = 290;
-  for (const line of headlineLines) {
+  // 右側卡片：預設重點摘要與提醒，可切換為 7 日氣溫曲線
+  if (rightPanelMode === 'forecast-7d') {
+    parts.push(renderLandscapeDailyForecastCard(forecast, fontFamily));
+  } else {
     parts.push(
-      `<text x="1068" y="${rightY}" font-family="${fontFamily}" font-size="27" font-weight="700" fill="#000000">${escapeXml(line)}</text>`,
+      '<rect x="1036" y="182" width="556" height="360" rx="20" fill="#F2F2F2" stroke="#000000" stroke-width="3"/>',
     );
-    rightY += 38;
-  }
+    parts.push(
+      `<text x="1068" y="230" font-family="${fontFamily}" font-size="26" font-weight="700" fill="#000000">重點摘要與提醒</text>`,
+    );
+    parts.push('<line x1="1068" y1="248" x2="1560" y2="248" stroke="#000000" stroke-width="2"/>');
 
-  rightY += 10;
-  for (const entry of advisoryEntries) {
-    parts.push(`<rect x="1070" y="${rightY - 18}" width="10" height="10" rx="2" fill="#000000"/>`);
-    for (let li = 0; li < entry.lines.length; li += 1) {
+    let rightY = 290;
+    for (const line of headlineLines) {
       parts.push(
-        `<text x="1094" y="${rightY}" font-family="${fontFamily}" font-size="24" font-weight="500" fill="#222222">${escapeXml(entry.lines[li]!)}</text>`,
+        `<text x="1068" y="${rightY}" font-family="${fontFamily}" font-size="27" font-weight="700" fill="#000000">${escapeXml(line)}</text>`,
       );
-      rightY += 34;
+      rightY += 38;
     }
-    rightY += 6;
+
+    rightY += 10;
+    for (const entry of advisoryEntries) {
+      parts.push(`<rect x="1070" y="${rightY - 18}" width="10" height="10" rx="2" fill="#000000"/>`);
+      for (let li = 0; li < entry.lines.length; li += 1) {
+        parts.push(
+          `<text x="1094" y="${rightY}" font-family="${fontFamily}" font-size="24" font-weight="500" fill="#222222">${escapeXml(entry.lines[li]!)}</text>`,
+        );
+        rightY += 34;
+      }
+      rightY += 6;
+    }
   }
 
   // ===== 3. 分時段預報列 =====
@@ -948,6 +1476,7 @@ function renderPortraitContent(
   fontFamily: string,
   deviceFooter: KindleRenderFooterStatus | undefined,
   fallbackFooterLabel: string,
+  rightPanelMode: EinkRightPanelMode,
 ): string {
   const W = KINDLE_PORTRAIT_WIDTH;
   const H = KINDLE_PORTRAIT_HEIGHT;
@@ -1039,24 +1568,28 @@ function renderPortraitContent(
     `<text x="940" y="${heroApparentText ? 444 : 436}" font-family="${fontFamily}" font-size="28" font-weight="700" fill="${umbrellaFg}">${escapeXml(umbrellaLabel)}</text>`,
   );
 
-  // Advisories Card
-  parts.push(
-    `<rect x="56" y="516" width="1124" height="206" rx="18" fill="${isScheduleDriven ? '#EFEFEF' : '#F4F4F4'}" stroke="#000000" stroke-width="2.5"/>`,
-  );
-  let ay = 562;
-  for (const line of headlineLines) {
+  // Advisories Card / 7-Day Forecast Curve Card
+  if (rightPanelMode === 'forecast-7d') {
+    parts.push(renderPortraitDailyForecastCard(forecast, fontFamily));
+  } else {
     parts.push(
-      `<text x="88" y="${ay}" font-family="${fontFamily}" font-size="27" font-weight="700" fill="#000000">${escapeXml(line)}</text>`,
+      `<rect x="56" y="516" width="1124" height="206" rx="18" fill="${isScheduleDriven ? '#EFEFEF' : '#F4F4F4'}" stroke="#000000" stroke-width="2.5"/>`,
     );
-    ay += 36;
-  }
-  ay += 4;
-  for (const item of advisories) {
-    parts.push(`<rect x="90" y="${ay - 16}" width="9" height="9" rx="2" fill="#000000"/>`);
-    parts.push(
-      `<text x="112" y="${ay}" font-family="${fontFamily}" font-size="23" font-weight="500" fill="#222222">${escapeXml(truncateText(item, 41))}</text>`,
-    );
-    ay += 34;
+    let ay = 562;
+    for (const line of headlineLines) {
+      parts.push(
+        `<text x="88" y="${ay}" font-family="${fontFamily}" font-size="27" font-weight="700" fill="#000000">${escapeXml(line)}</text>`,
+      );
+      ay += 36;
+    }
+    ay += 4;
+    for (const item of advisories) {
+      parts.push(`<rect x="90" y="${ay - 16}" width="9" height="9" rx="2" fill="#000000"/>`);
+      parts.push(
+        `<text x="112" y="${ay}" font-family="${fontFamily}" font-size="23" font-weight="500" fill="#222222">${escapeXml(truncateText(item, 41))}</text>`,
+      );
+      ay += 34;
+    }
   }
 
   // Timeline rows
@@ -1248,13 +1781,20 @@ export function renderKindleWeatherSvg(
   options: KindleRenderOptions = {},
 ): RenderedKindleSvg {
   const orientation: KindleOrientation = options.orientation ?? 'landscape-right';
+  const rightPanelMode: EinkRightPanelMode = options.rightPanelMode ?? 'summary';
   const fontFamily = options.fontFamily ?? DEFAULT_FONT_FAMILY;
   const preview = options.preview === true;
   const spec = resolveDisplaySpec(options);
 
   if (orientation === 'portrait') {
     const fallbackFooter = `${spec.deviceLabel} · ${spec.portraitWidth}×${spec.portraitHeight}`;
-    const body = renderPortraitContent(forecast, fontFamily, options.deviceFooter, fallbackFooter);
+    const body = renderPortraitContent(
+      forecast,
+      fontFamily,
+      options.deviceFooter,
+      fallbackFooter,
+      rightPanelMode,
+    );
     const fitTransform = buildFittedTransform(
       KINDLE_PORTRAIT_WIDTH,
       KINDLE_PORTRAIT_HEIGHT,
@@ -1292,6 +1832,7 @@ export function renderKindleWeatherSvg(
     fontFamily,
     options.deviceFooter,
     fallbackFooter,
+    rightPanelMode,
   );
   const fitTransform = buildFittedTransform(
     KINDLE_LANDSCAPE_WIDTH,

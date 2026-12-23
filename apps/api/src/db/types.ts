@@ -3,6 +3,7 @@ import type {
   EinkDeviceProfileRef,
   EinkOperationMode,
   EinkOrientation,
+  EinkRightPanelMode,
   EventSource,
   KindleOrientation,
   KindlePullAction,
@@ -113,6 +114,7 @@ export interface UpdateProviderConfigInput {
 export interface UpdateKindleSettingsInput {
   host?: string;
   orientation?: KindleOrientation;
+  rightPanelMode?: EinkRightPanelMode;
   frontlight?: number;
   hours?: number;
   autoPushEnabled?: boolean;
@@ -177,6 +179,7 @@ export interface CreateEinkDeviceInput {
   fbinkBin?: string;
   remoteDir?: string;
   orientation?: EinkOrientation;
+  rightPanelMode?: EinkRightPanelMode;
   locationId?: string;
   hours?: number;
   frontlight?: number;
@@ -206,6 +209,7 @@ export interface UpdateEinkDeviceInput {
   fbinkBin?: string | null;
   remoteDir?: string | null;
   orientation?: EinkOrientation;
+  rightPanelMode?: EinkRightPanelMode;
   locationId?: string | null;
   hours?: number;
   frontlight?: number;

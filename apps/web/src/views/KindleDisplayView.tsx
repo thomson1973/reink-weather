@@ -11,8 +11,10 @@ import RestoreIcon from '@mui/icons-material/Restore';
 import SaveIcon from '@mui/icons-material/Save';
 import ScreenRotationIcon from '@mui/icons-material/ScreenRotation';
 import SendIcon from '@mui/icons-material/Send';
+import ShowChartIcon from '@mui/icons-material/ShowChart';
 import StayCurrentLandscapeIcon from '@mui/icons-material/StayCurrentLandscape';
 import StayCurrentPortraitIcon from '@mui/icons-material/StayCurrentPortrait';
+import SubjectIcon from '@mui/icons-material/Subject';
 import UsbIcon from '@mui/icons-material/Usb';
 import WifiIcon from '@mui/icons-material/Wifi';
 import {
@@ -37,6 +39,7 @@ import {
   Typography,
 } from '@mui/material';
 import type {
+  EinkRightPanelMode,
   KindleDeviceStatus,
   KindleOrientation,
   KindleSettingsResponse,
@@ -115,6 +118,7 @@ export function KindleDisplayView({ onNotify }: KindleDisplayViewProps) {
 
   const [selectedHost, setSelectedHost] = useState('kindle-usb');
   const [orientation, setOrientation] = useState<KindleOrientation>('landscape-right');
+  const [rightPanelMode, setRightPanelMode] = useState<EinkRightPanelMode>('summary');
   const [frontlight, setFrontlight] = useState(0);
   const [hoursStr, setHoursStr] = useState('36');
   const [autoPushEnabled, setAutoPushEnabled] = useState(false);
@@ -135,6 +139,7 @@ export function KindleDisplayView({ onNotify }: KindleDisplayViewProps) {
   const syncFormFromSettings = useCallback((next: KindleSettingsResponse) => {
     setSelectedHost(next.host);
     setOrientation(next.orientation);
+    setRightPanelMode(next.rightPanelMode ?? 'summary');
     setFrontlight(next.frontlight);
     setHoursStr(String(next.hours));
     setAutoPushEnabled(next.autoPushEnabled);
@@ -191,6 +196,7 @@ export function KindleDisplayView({ onNotify }: KindleDisplayViewProps) {
 
   const previewUrl = buildKindlePreviewUrl({
     orientation,
+    rightPanel: rightPanelMode,
     hours: validPreviewHours,
     cacheBuster: previewRevision,
   });
@@ -203,6 +209,7 @@ export function KindleDisplayView({ onNotify }: KindleDisplayViewProps) {
   const isDirty = settings
     ? selectedHost !== settings.host ||
       orientation !== settings.orientation ||
+      rightPanelMode !== (settings.rightPanelMode ?? 'summary') ||
       frontlight !== settings.frontlight ||
       hoursStr !== String(settings.hours) ||
       autoPushEnabled !== settings.autoPushEnabled ||
@@ -230,6 +237,7 @@ export function KindleDisplayView({ onNotify }: KindleDisplayViewProps) {
       const payload: UpdateKindleSettingsRequest = {
         host: selectedHost,
         orientation,
+        rightPanelMode,
         frontlight,
         hours: parsedHours,
         autoPushEnabled,
@@ -254,6 +262,7 @@ export function KindleDisplayView({ onNotify }: KindleDisplayViewProps) {
       const result = await pushKindleDisplay({
         host: selectedHost,
         orientation,
+        rightPanelMode,
         hours: validPreviewHours,
         refresh: refreshUpstreamOnPush,
         preventSleep: preventSleepOnPush,
@@ -286,6 +295,7 @@ export function KindleDisplayView({ onNotify }: KindleDisplayViewProps) {
         light: frontlight,
         pushAfter: pushAfterKiosk,
         orientation,
+        rightPanelMode,
         hours: validPreviewHours,
         refresh: refreshUpstreamOnPush,
       });
@@ -757,6 +767,34 @@ export function KindleDisplayView({ onNotify }: KindleDisplayViewProps) {
                       >
                         目前選擇：{orientationInfo.label}（預覽解析度 {orientationInfo.dimensions}）
                       </Typography>
+                    </Box>
+
+                    <Box>
+                      <Typography variant="subtitle2" sx={{ mb: 1 }}>
+                        輔助面板顯示內容（右側／直式中段區域）
+                      </Typography>
+                      <ToggleButtonGroup
+                        exclusive
+                        fullWidth
+                        size="small"
+                        color="primary"
+                        value={rightPanelMode}
+                        aria-label="選擇輔助面板內容"
+                        onChange={(_, next: EinkRightPanelMode | null) => {
+                          if (next) {
+                            setRightPanelMode(next);
+                          }
+                        }}
+                      >
+                        <ToggleButton value="summary" disabled={actionBusy}>
+                          <SubjectIcon fontSize="small" sx={{ mr: 0.5 }} />
+                          重點摘要與提醒（預設）
+                        </ToggleButton>
+                        <ToggleButton value="forecast-7d" disabled={actionBusy}>
+                          <ShowChartIcon fontSize="small" sx={{ mr: 0.5 }} />
+                          7 日氣溫曲線
+                        </ToggleButton>
+                      </ToggleButtonGroup>
                     </Box>
 
                     <Divider />

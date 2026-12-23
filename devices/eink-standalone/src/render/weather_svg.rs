@@ -1,13 +1,17 @@
 use std::collections::HashSet;
 
-use chrono::{DateTime, Datelike, FixedOffset, Timelike, Utc};
+use chrono::{DateTime, Datelike, FixedOffset, NaiveDate, Timelike, Utc};
 
 use crate::model::{
-    ConfidenceLevel, PrecipitationInfo, SegmentSourceType, SynthesizedForecastResponse,
-    SynthesizedForecastSegment, SynthesizedForecastSummaryFocus, SynthesizedPrecipitation,
-    SynthesizedTemperature, SummaryFocusDay, SummaryMode, WeatherCondition,
+    ConfidenceLevel, DailyForecastPoint, PrecipitationInfo, RightPanelMode, SegmentSourceType,
+    SummaryFocusDay, SummaryMode, SynthesizedForecastResponse, SynthesizedForecastSegment,
+    SynthesizedForecastSummaryFocus, SynthesizedPrecipitation, SynthesizedTemperature,
+    WeatherCondition,
 };
-use crate::render::icons::{render_droplet_icon, render_umbrella_icon, render_weather_icon};
+use crate::render::icons::{
+    render_droplet_icon, render_flame_icon, render_snowflake_icon, render_umbrella_icon,
+    render_weather_icon,
+};
 use crate::render::{
     BASE_LANDSCAPE_HEIGHT, BASE_LANDSCAPE_WIDTH, BASE_PORTRAIT_HEIGHT, BASE_PORTRAIT_WIDTH,
     DisplaySpec, FooterStatus, Orientation, RenderedSvg, build_fitted_transform, escape_xml,
@@ -23,6 +27,7 @@ pub const DEFAULT_FONT_FAMILY: &str = "'Noto Sans CJK TC', 'PingFang TC', sans-s
 #[derive(Debug, Clone)]
 pub struct WeatherRenderOptions {
     pub orientation: Orientation,
+    pub right_panel_mode: RightPanelMode,
     pub preview: bool,
     pub spec: DisplaySpec,
     pub font_family: String,
@@ -34,6 +39,7 @@ impl Default for WeatherRenderOptions {
     fn default() -> Self {
         Self {
             orientation: Orientation::LandscapeRight,
+            right_panel_mode: RightPanelMode::Summary,
             preview: false,
             spec: DisplaySpec::from_dimensions(1072, 1448, "kobo-clara-2e", None),
             font_family: DEFAULT_FONT_FAMILY.to_string(),
@@ -41,6 +47,548 @@ impl Default for WeatherRenderOptions {
             timezone_offset_minutes: 480,
         }
     }
+}
+
+pub const DAILY_ALERT_RAIN_PROB_THRESHOLD: i32 = 50;
+pub const DAILY_ALERT_COLD_THRESHOLD_C: i64 = 12;
+pub const DAILY_ALERT_HEAT_THRESHOLD_C: i64 = 35;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DailyAlertBadgeKind {
+    Rain,
+    Cold,
+    Heat,
+}
+
+/// Determine per-day alert glyph with strict priority: Rain > Cold (<=12C) > Heat (>=35C).
+pub fn resolve_daily_alert_badge(day: &DailyForecastPoint) -> Option<DailyAlertBadgeKind> {
+    let is_rain_cond = matches!(
+        day.condition,
+        WeatherCondition::Rain | WeatherCondition::HeavyRain | WeatherCondition::Thunderstorm
+    );
+    let is_rain_prob = day
+        .precipitation_probability
+        .is_some_and(|p| p >= DAILY_ALERT_RAIN_PROB_THRESHOLD);
+    if is_rain_cond || is_rain_prob {
+        return Some(DailyAlertBadgeKind::Rain);
+    }
+    if (day.temp_min_c.round() as i64) <= DAILY_ALERT_COLD_THRESHOLD_C {
+        return Some(DailyAlertBadgeKind::Cold);
+    }
+    if (day.temp_max_c.round() as i64) >= DAILY_ALERT_HEAT_THRESHOLD_C {
+        return Some(DailyAlertBadgeKind::Heat);
+    }
+    None
+}
+
+fn render_daily_alert_badge_icon(kind: DailyAlertBadgeKind, x: f64, y: f64, size: f64) -> String {
+    match kind {
+        DailyAlertBadgeKind::Rain => render_droplet_icon(x, y, size, "#000000"),
+        DailyAlertBadgeKind::Cold => render_snowflake_icon(x, y, size, "#000000"),
+        DailyAlertBadgeKind::Heat => render_flame_icon(x, y, size, "#000000"),
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct CurvePoint {
+    x: f64,
+    y: f64,
+}
+
+fn compute_monotone_tangents(points: &[CurvePoint]) -> Vec<f64> {
+    let n = points.len();
+    if n < 2 {
+        return vec![0.0; n];
+    }
+
+    let mut secant = Vec::with_capacity(n - 1);
+    for i in 0..(n - 1) {
+        let step_x = points[i + 1].x - points[i].x;
+        secant.push(if step_x == 0.0 {
+            0.0
+        } else {
+            (points[i + 1].y - points[i].y) / step_x
+        });
+    }
+
+    let mut tangents = vec![0.0; n];
+    tangents[0] = secant[0];
+    tangents[n - 1] = secant[n - 2];
+
+    for i in 1..(n - 1) {
+        let prev = secant[i - 1];
+        let next = secant[i];
+        if prev * next <= 0.0 {
+            tangents[i] = 0.0;
+        } else {
+            let avg = (prev + next) / 2.0;
+            let limit = 3.0 * prev.abs().min(next.abs());
+            tangents[i] = avg.clamp(-limit, limit);
+        }
+    }
+
+    let first_limit = 3.0 * secant[0].abs();
+    tangents[0] = tangents[0].clamp(-first_limit, first_limit);
+    let last_limit = 3.0 * secant[n - 2].abs();
+    tangents[n - 1] = tangents[n - 1].clamp(-last_limit, last_limit);
+
+    tangents
+}
+
+fn append_cubic_segments(points: &[CurvePoint], tangents: &[f64], reverse: bool) -> Vec<String> {
+    let n = points.len();
+    let mut cmds = Vec::new();
+    if n < 2 {
+        return cmds;
+    }
+
+    if !reverse {
+        for i in 0..(n - 1) {
+            let p0 = points[i];
+            let p1 = points[i + 1];
+            let h = p1.x - p0.x;
+            let cp1x = p0.x + h / 3.0;
+            let cp1y = p0.y + (tangents[i] * h) / 3.0;
+            let cp2x = p1.x - h / 3.0;
+            let cp2y = p1.y - (tangents[i + 1] * h) / 3.0;
+            cmds.push(format!(
+                "C {cp1x:.1} {cp1y:.1}, {cp2x:.1} {cp2y:.1}, {:.1} {:.1}",
+                p1.x, p1.y
+            ));
+        }
+    } else {
+        for i in (1..n).rev() {
+            let p1 = points[i];
+            let p0 = points[i - 1];
+            let h = p1.x - p0.x;
+            let cp1x = p1.x - h / 3.0;
+            let cp1y = p1.y - (tangents[i] * h) / 3.0;
+            let cp2x = p0.x + h / 3.0;
+            let cp2y = p0.y + (tangents[i - 1] * h) / 3.0;
+            cmds.push(format!(
+                "C {cp1x:.1} {cp1y:.1}, {cp2x:.1} {cp2y:.1}, {:.1} {:.1}",
+                p0.x, p0.y
+            ));
+        }
+    }
+
+    cmds
+}
+
+fn build_smooth_curve_path(points: &[CurvePoint]) -> String {
+    if points.is_empty() {
+        return String::new();
+    }
+    let first = points[0];
+    if points.len() == 1 {
+        return format!("M {:.1} {:.1}", first.x, first.y);
+    }
+    let tangents = compute_monotone_tangents(points);
+    let segs = append_cubic_segments(points, &tangents, false);
+    format!("M {:.1} {:.1} {}", first.x, first.y, segs.join(" "))
+}
+
+fn build_smooth_band_path(high_points: &[CurvePoint], low_points: &[CurvePoint]) -> String {
+    if high_points.len() < 2 || high_points.len() != low_points.len() {
+        return String::new();
+    }
+    let high_tangents = compute_monotone_tangents(high_points);
+    let low_tangents = compute_monotone_tangents(low_points);
+    let high_first = high_points[0];
+    let low_last = low_points[low_points.len() - 1];
+    let top_segs = append_cubic_segments(high_points, &high_tangents, false);
+    let bottom_segs = append_cubic_segments(low_points, &low_tangents, true);
+    let mut parts = Vec::with_capacity(top_segs.len() + bottom_segs.len() + 3);
+    parts.push(format!("M {:.1} {:.1}", high_first.x, high_first.y));
+    parts.extend(top_segs);
+    parts.push(format!("L {:.1} {:.1}", low_last.x, low_last.y));
+    parts.extend(bottom_segs);
+    parts.push("Z".to_string());
+    parts.join(" ")
+}
+
+fn format_daily_chart_day_label(
+    date_key: &str,
+    reference_iso: &str,
+    offset_minutes: i32,
+    index: usize,
+) -> (String, bool) {
+    let Ok(parsed) = NaiveDate::parse_from_str(date_key.trim(), "%Y-%m-%d") else {
+        let fallback = date_key.chars().skip(5).collect();
+        return (fallback, index == 0);
+    };
+    let day_number = parsed
+        .and_hms_opt(0, 0, 0)
+        .expect("valid midnight")
+        .and_utc()
+        .timestamp()
+        .div_euclid(86_400);
+    if let Some(ref_parts) = parse_local_parts(reference_iso, offset_minutes) {
+        let diff = day_number - ref_parts.day_number;
+        if diff == 0 {
+            return ("今天".to_string(), true);
+        }
+        if diff == 1 && index == 0 {
+            return ("明天".to_string(), true);
+        }
+    }
+    let weekday = WEEKDAY_ZH
+        .get(parsed.weekday().num_days_from_sunday() as usize)
+        .copied()
+        .unwrap_or("");
+    (weekday.to_string(), index == 0)
+}
+
+fn compute_temperature_scale(days: &[DailyForecastPoint]) -> (f64, f64) {
+    let mut min_t = f64::INFINITY;
+    let mut max_t = f64::NEG_INFINITY;
+    for day in days {
+        if day.temp_min_c < min_t {
+            min_t = day.temp_min_c;
+        }
+        if day.temp_max_c > max_t {
+            max_t = day.temp_max_c;
+        }
+    }
+    let min_span = 6.0;
+    let span = max_t - min_t;
+    if span < min_span {
+        let pad = (min_span - span) / 2.0;
+        (min_t - pad, max_t + pad)
+    } else {
+        (min_t, max_t)
+    }
+}
+
+fn build_daily_forecast_card_title(
+    forecast: &SynthesizedForecastResponse,
+    day_count: usize,
+    max_location_units: f64,
+) -> String {
+    let count = if day_count > 0 { day_count } else { 7 };
+    if let Some(loc_label) = forecast
+        .daily_forecast_location_label
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        let show_location = forecast.resolved_by != "default"
+            || loc_label != forecast.summary.location_label.trim();
+        if show_location {
+            return format!("未來 {count} 日 · {}", truncate_text(loc_label, max_location_units));
+        }
+    }
+    format!("未來 {count} 日氣溫")
+}
+
+fn render_landscape_daily_forecast_card(
+    forecast: &SynthesizedForecastResponse,
+    font_family: &str,
+    offset_minutes: i32,
+) -> String {
+    let days: &[DailyForecastPoint] = forecast
+        .daily_forecast
+        .as_deref()
+        .map(|slice| &slice[..slice.len().min(7)])
+        .unwrap_or(&[]);
+    let mut parts: Vec<String> = Vec::with_capacity(64);
+
+    parts.push(
+        r##"<rect x="1036" y="182" width="556" height="360" rx="20" fill="#FFFFFF" stroke="#000000" stroke-width="3"/>"##
+            .to_string(),
+    );
+
+    let title = build_daily_forecast_card_title(forecast, days.len(), 7.5);
+    parts.push(format!(
+        r##"<text x="1066" y="226" font-family="{font_family}" font-size="25" font-weight="700" fill="#000000">{}</text>"##,
+        escape_xml(&title)
+    ));
+
+    parts.push(r##"<circle cx="1434" cy="218" r="4.5" fill="#000000"/>"##.to_string());
+    parts.push(format!(
+        r##"<text x="1445" y="224" font-family="{font_family}" font-size="18" font-weight="700" fill="#111111">高溫</text>"##
+    ));
+    parts.push(
+        r##"<circle cx="1508" cy="218" r="4.5" fill="#FFFFFF" stroke="#444444" stroke-width="2"/>"##
+            .to_string(),
+    );
+    parts.push(format!(
+        r##"<text x="1519" y="224" font-family="{font_family}" font-size="18" font-weight="500" fill="#555555">低溫</text>"##
+    ));
+    parts.push(
+        r##"<line x1="1066" y1="242" x2="1562" y2="242" stroke="#000000" stroke-width="2"/>"##
+            .to_string(),
+    );
+
+    if days.is_empty() {
+        parts.push(format!(
+            r##"<text x="1314" y="400" text-anchor="middle" font-family="{font_family}" font-size="24" font-weight="500" fill="#555555">目前尚無多日預報資料</text>"##
+        ));
+        return parts.join("\n");
+    }
+
+    let plot_left = 1094.0;
+    let plot_right = 1534.0;
+    let curve_top_y = 342.0;
+    let curve_bottom_y = 492.0;
+    let (scale_min, scale_max) = compute_temperature_scale(days);
+    let temp_to_y = |temp_c: f64| -> f64 {
+        curve_bottom_y - ((temp_c - scale_min) / (scale_max - scale_min)) * (curve_bottom_y - curve_top_y)
+    };
+
+    let mut high_points = Vec::with_capacity(days.len());
+    let mut low_points = Vec::with_capacity(days.len());
+    for (i, day) in days.iter().enumerate() {
+        let cx = if days.len() == 1 {
+            (plot_left + plot_right) / 2.0
+        } else {
+            plot_left + (i as f64 * (plot_right - plot_left)) / ((days.len() - 1) as f64)
+        };
+        high_points.push(CurvePoint {
+            x: cx,
+            y: temp_to_y(day.temp_max_c),
+        });
+        low_points.push(CurvePoint {
+            x: cx,
+            y: temp_to_y(day.temp_min_c),
+        });
+    }
+
+    for (i, day) in days.iter().enumerate() {
+        let cx = high_points[i].x;
+        let (label, is_anchor) =
+            format_daily_chart_day_label(&day.date, &forecast.generated_at, offset_minutes, i);
+        parts.push(format!(
+            r##"<text x="{cx:.1}" y="270" text-anchor="middle" font-family="{font_family}" font-size="20" font-weight="{}" fill="{}">{}</text>"##,
+            if is_anchor { 700 } else { 600 },
+            if is_anchor { "#000000" } else { "#444444" },
+            escape_xml(&label)
+        ));
+
+        if let Some(badge) = resolve_daily_alert_badge(day) {
+            parts.push(render_daily_alert_badge_icon(badge, cx - 12.0, 279.0, 24.0));
+        }
+
+        parts.push(format!(
+            r##"<line x1="{cx:.1}" y1="{:.1}" x2="{cx:.1}" y2="{:.1}" stroke="#E4E4E4" stroke-width="1.2" stroke-dasharray="3 4"/>"##,
+            curve_top_y - 8.0,
+            curve_bottom_y + 8.0
+        ));
+    }
+
+    if days.len() >= 2 {
+        let band_path = build_smooth_band_path(&high_points, &low_points);
+        if !band_path.is_empty() {
+            parts.push(format!(
+                r##"<path d="{band_path}" fill="#DFDFDF" stroke="none"/>"##
+            ));
+        }
+    }
+
+    for i in 0..days.len() {
+        let hi = high_points[i];
+        let lo = low_points[i];
+        parts.push(format!(
+            r##"<line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="#888888" stroke-width="1.8"/>"##,
+            hi.x, hi.y, lo.x, lo.y
+        ));
+    }
+
+    if days.len() >= 2 {
+        let low_path = build_smooth_curve_path(&low_points);
+        let high_path = build_smooth_curve_path(&high_points);
+        parts.push(format!(
+            r##"<path d="{low_path}" fill="none" stroke="#444444" stroke-width="2.8" stroke-dasharray="6 4" stroke-linecap="round"/>"##
+        ));
+        parts.push(format!(
+            r##"<path d="{high_path}" fill="none" stroke="#000000" stroke-width="3.6" stroke-linecap="round"/>"##
+        ));
+    }
+
+    for (i, day) in days.iter().enumerate() {
+        let hi = high_points[i];
+        let lo = low_points[i];
+        parts.push(format!(
+            r##"<circle cx="{:.1}" cy="{:.1}" r="5.5" fill="#000000" stroke="#FFFFFF" stroke-width="1.5"/>"##,
+            hi.x, hi.y
+        ));
+        parts.push(format!(
+            r##"<circle cx="{:.1}" cy="{:.1}" r="4.8" fill="#FFFFFF" stroke="#333333" stroke-width="2.4"/>"##,
+            lo.x, lo.y
+        ));
+        parts.push(format!(
+            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="{font_family}" font-size="21" font-weight="700" fill="#000000">{}°</text>"##,
+            hi.x,
+            hi.y - 13.0,
+            day.temp_max_c.round() as i64
+        ));
+        parts.push(format!(
+            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="{font_family}" font-size="20" font-weight="600" fill="#444444">{}°</text>"##,
+            lo.x,
+            lo.y + 25.0,
+            day.temp_min_c.round() as i64
+        ));
+    }
+
+    parts.join("\n")
+}
+
+fn render_portrait_daily_forecast_card(
+    forecast: &SynthesizedForecastResponse,
+    font_family: &str,
+    offset_minutes: i32,
+) -> String {
+    let days: &[DailyForecastPoint] = forecast
+        .daily_forecast
+        .as_deref()
+        .map(|slice| &slice[..slice.len().min(7)])
+        .unwrap_or(&[]);
+    let mut parts: Vec<String> = Vec::with_capacity(64);
+
+    parts.push(
+        r##"<rect x="56" y="516" width="1124" height="206" rx="18" fill="#FFFFFF" stroke="#000000" stroke-width="2.5"/>"##
+            .to_string(),
+    );
+
+    let title = build_daily_forecast_card_title(forecast, days.len(), 16.0);
+    parts.push(format!(
+        r##"<text x="86" y="548" font-family="{font_family}" font-size="22" font-weight="700" fill="#000000">{}</text>"##,
+        escape_xml(&title)
+    ));
+    parts.push(r##"<circle cx="1028" cy="541" r="4.5" fill="#000000"/>"##.to_string());
+    parts.push(format!(
+        r##"<text x="1039" y="547" font-family="{font_family}" font-size="18" font-weight="700" fill="#111111">高溫</text>"##
+    ));
+    parts.push(
+        r##"<circle cx="1100" cy="541" r="4.5" fill="#FFFFFF" stroke="#444444" stroke-width="2"/>"##
+            .to_string(),
+    );
+    parts.push(format!(
+        r##"<text x="1111" y="547" font-family="{font_family}" font-size="18" font-weight="500" fill="#555555">低溫</text>"##
+    ));
+    parts.push(
+        r##"<line x1="86" y1="558" x2="1150" y2="558" stroke="#DDDDDD" stroke-width="1.5"/>"##
+            .to_string(),
+    );
+
+    if days.is_empty() {
+        parts.push(format!(
+            r##"<text x="618" y="650" text-anchor="middle" font-family="{font_family}" font-size="24" font-weight="500" fill="#555555">目前尚無多日預報資料</text>"##
+        ));
+        return parts.join("\n");
+    }
+
+    let plot_left = 132.0;
+    let plot_right = 1104.0;
+    let curve_top_y = 622.0;
+    let curve_bottom_y = 684.0;
+    let (scale_min, scale_max) = compute_temperature_scale(days);
+    let temp_to_y = |temp_c: f64| -> f64 {
+        curve_bottom_y - ((temp_c - scale_min) / (scale_max - scale_min)) * (curve_bottom_y - curve_top_y)
+    };
+
+    let mut high_points = Vec::with_capacity(days.len());
+    let mut low_points = Vec::with_capacity(days.len());
+    for (i, day) in days.iter().enumerate() {
+        let cx = if days.len() == 1 {
+            (plot_left + plot_right) / 2.0
+        } else {
+            plot_left + (i as f64 * (plot_right - plot_left)) / ((days.len() - 1) as f64)
+        };
+        high_points.push(CurvePoint {
+            x: cx,
+            y: temp_to_y(day.temp_max_c),
+        });
+        low_points.push(CurvePoint {
+            x: cx,
+            y: temp_to_y(day.temp_min_c),
+        });
+    }
+
+    for (i, day) in days.iter().enumerate() {
+        let cx = high_points[i].x;
+        let (label, is_anchor) =
+            format_daily_chart_day_label(&day.date, &forecast.generated_at, offset_minutes, i);
+        if let Some(badge) = resolve_daily_alert_badge(day) {
+            parts.push(format!(
+                r##"<text x="{:.1}" y="584" text-anchor="middle" font-family="{font_family}" font-size="20" font-weight="{}" fill="{}">{}</text>"##,
+                cx - 10.0,
+                if is_anchor { 700 } else { 600 },
+                if is_anchor { "#000000" } else { "#444444" },
+                escape_xml(&label)
+            ));
+            parts.push(render_daily_alert_badge_icon(badge, cx + 14.0, 567.0, 19.0));
+        } else {
+            parts.push(format!(
+                r##"<text x="{cx:.1}" y="584" text-anchor="middle" font-family="{font_family}" font-size="20" font-weight="{}" fill="{}">{}</text>"##,
+                if is_anchor { 700 } else { 600 },
+                if is_anchor { "#000000" } else { "#444444" },
+                escape_xml(&label)
+            ));
+        }
+
+        parts.push(format!(
+            r##"<line x1="{cx:.1}" y1="{:.1}" x2="{cx:.1}" y2="{:.1}" stroke="#E4E4E4" stroke-width="1.2" stroke-dasharray="3 4"/>"##,
+            curve_top_y - 6.0,
+            curve_bottom_y + 6.0
+        ));
+    }
+
+    if days.len() >= 2 {
+        let band_path = build_smooth_band_path(&high_points, &low_points);
+        if !band_path.is_empty() {
+            parts.push(format!(
+                r##"<path d="{band_path}" fill="#DFDFDF" stroke="none"/>"##
+            ));
+        }
+    }
+
+    for i in 0..days.len() {
+        let hi = high_points[i];
+        let lo = low_points[i];
+        parts.push(format!(
+            r##"<line x1="{:.1}" y1="{:.1}" x2="{:.1}" y2="{:.1}" stroke="#888888" stroke-width="1.6"/>"##,
+            hi.x, hi.y, lo.x, lo.y
+        ));
+    }
+
+    if days.len() >= 2 {
+        parts.push(format!(
+            r##"<path d="{}" fill="none" stroke="#444444" stroke-width="2.6" stroke-dasharray="6 4" stroke-linecap="round"/>"##,
+            build_smooth_curve_path(&low_points)
+        ));
+        parts.push(format!(
+            r##"<path d="{}" fill="none" stroke="#000000" stroke-width="3.4" stroke-linecap="round"/>"##,
+            build_smooth_curve_path(&high_points)
+        ));
+    }
+
+    for (i, day) in days.iter().enumerate() {
+        let hi = high_points[i];
+        let lo = low_points[i];
+        parts.push(format!(
+            r##"<circle cx="{:.1}" cy="{:.1}" r="5" fill="#000000" stroke="#FFFFFF" stroke-width="1.5"/>"##,
+            hi.x, hi.y
+        ));
+        parts.push(format!(
+            r##"<circle cx="{:.1}" cy="{:.1}" r="4.5" fill="#FFFFFF" stroke="#333333" stroke-width="2.2"/>"##,
+            lo.x, lo.y
+        ));
+        parts.push(format!(
+            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="{font_family}" font-size="20" font-weight="700" fill="#000000">{}°</text>"##,
+            hi.x,
+            hi.y - 11.0,
+            day.temp_max_c.round() as i64
+        ));
+        parts.push(format!(
+            r##"<text x="{:.1}" y="{:.1}" text-anchor="middle" font-family="{font_family}" font-size="19" font-weight="600" fill="#444444">{}°</text>"##,
+            lo.x,
+            lo.y + 23.0,
+            day.temp_min_c.round() as i64
+        ));
+    }
+
+    parts.join("\n")
 }
 
 #[derive(Debug, Clone)]
@@ -667,6 +1215,7 @@ fn render_landscape_content(
     footer: Option<&FooterStatus>,
     fallback_footer: &str,
     offset_minutes: i32,
+    right_panel_mode: RightPanelMode,
 ) -> String {
     let w = BASE_LANDSCAPE_WIDTH;
     let h = BASE_LANDSCAPE_HEIGHT;
@@ -829,39 +1378,47 @@ fn render_landscape_content(
         r##"<text x="740" y="488" font-family="{font_family}" font-size="30" font-weight="700" fill="{umbrella_fg}">{umbrella_label}</text>"##
     ));
 
-    // ===== 2b. Hero Right Advisories Card =====
-    parts.push(
-        r##"<rect x="1036" y="182" width="556" height="360" rx="20" fill="#F2F2F2" stroke="#000000" stroke-width="3"/>"##
-            .to_string(),
-    );
-    parts.push(format!(
-        r##"<text x="1068" y="230" font-family="{font_family}" font-size="26" font-weight="700" fill="#000000">重點摘要與提醒</text>"##
-    ));
-    parts.push(r##"<line x1="1068" y1="248" x2="1560" y2="248" stroke="#000000" stroke-width="2"/>"##.to_string());
-
-    let mut right_y = 290;
-    for line in &headline_lines {
-        parts.push(format!(
-            r##"<text x="1068" y="{right_y}" font-family="{font_family}" font-size="27" font-weight="700" fill="#000000">{}</text>"##,
-            escape_xml(line)
+    // ===== 2b. Hero Right Advisories Card / 7-Day Forecast Curve Card =====
+    if right_panel_mode == RightPanelMode::Forecast7d {
+        parts.push(render_landscape_daily_forecast_card(
+            forecast,
+            font_family,
+            offset_minutes,
         ));
-        right_y += 38;
-    }
-
-    right_y += 10;
-    for entry_lines in &advisory_entries {
+    } else {
+        parts.push(
+            r##"<rect x="1036" y="182" width="556" height="360" rx="20" fill="#F2F2F2" stroke="#000000" stroke-width="3"/>"##
+                .to_string(),
+        );
         parts.push(format!(
-            r##"<rect x="1070" y="{}" width="10" height="10" rx="2" fill="#000000"/>"##,
-            right_y - 18
+            r##"<text x="1068" y="230" font-family="{font_family}" font-size="26" font-weight="700" fill="#000000">重點摘要與提醒</text>"##
         ));
-        for line in entry_lines {
+        parts.push(r##"<line x1="1068" y1="248" x2="1560" y2="248" stroke="#000000" stroke-width="2"/>"##.to_string());
+
+        let mut right_y = 290;
+        for line in &headline_lines {
             parts.push(format!(
-                r##"<text x="1094" y="{right_y}" font-family="{font_family}" font-size="24" font-weight="500" fill="#222222">{}</text>"##,
+                r##"<text x="1068" y="{right_y}" font-family="{font_family}" font-size="27" font-weight="700" fill="#000000">{}</text>"##,
                 escape_xml(line)
             ));
-            right_y += 34;
+            right_y += 38;
         }
-        right_y += 6;
+
+        right_y += 10;
+        for entry_lines in &advisory_entries {
+            parts.push(format!(
+                r##"<rect x="1070" y="{}" width="10" height="10" rx="2" fill="#000000"/>"##,
+                right_y - 18
+            ));
+            for line in entry_lines {
+                parts.push(format!(
+                    r##"<text x="1094" y="{right_y}" font-family="{font_family}" font-size="24" font-weight="500" fill="#222222">{}</text>"##,
+                    escape_xml(line)
+                ));
+                right_y += 34;
+            }
+            right_y += 6;
+        }
     }
 
     // ===== 3. Segments Row =====
@@ -1141,6 +1698,7 @@ fn render_portrait_content(
     footer: Option<&FooterStatus>,
     fallback_footer: &str,
     offset_minutes: i32,
+    right_panel_mode: RightPanelMode,
 ) -> String {
     let w = BASE_PORTRAIT_WIDTH;
     let h = BASE_PORTRAIT_HEIGHT;
@@ -1274,30 +1832,38 @@ fn render_portrait_content(
         if has_apparent { 444 } else { 436 }
     ));
 
-    // Advisories Card
-    parts.push(format!(
-        r##"<rect x="56" y="516" width="1124" height="206" rx="18" fill="{}" stroke="#000000" stroke-width="2.5"/>"##,
-        if is_schedule_driven { "#EFEFEF" } else { "#F4F4F4" }
-    ));
-    let mut ay = 562;
-    for line in &headline_lines {
-        parts.push(format!(
-            r##"<text x="88" y="{ay}" font-family="{font_family}" font-size="27" font-weight="700" fill="#000000">{}</text>"##,
-            escape_xml(line)
+    // Advisories Card / 7-Day Forecast Curve Card
+    if right_panel_mode == RightPanelMode::Forecast7d {
+        parts.push(render_portrait_daily_forecast_card(
+            forecast,
+            font_family,
+            offset_minutes,
         ));
-        ay += 36;
-    }
-    ay += 4;
-    for item in &advisories {
+    } else {
         parts.push(format!(
-            r##"<rect x="90" y="{}" width="9" height="9" rx="2" fill="#000000"/>"##,
-            ay - 16
+            r##"<rect x="56" y="516" width="1124" height="206" rx="18" fill="{}" stroke="#000000" stroke-width="2.5"/>"##,
+            if is_schedule_driven { "#EFEFEF" } else { "#F4F4F4" }
         ));
-        parts.push(format!(
-            r##"<text x="112" y="{ay}" font-family="{font_family}" font-size="23" font-weight="500" fill="#222222">{}</text>"##,
-            escape_xml(&truncate_text(item, 41.0))
-        ));
-        ay += 34;
+        let mut ay = 562;
+        for line in &headline_lines {
+            parts.push(format!(
+                r##"<text x="88" y="{ay}" font-family="{font_family}" font-size="27" font-weight="700" fill="#000000">{}</text>"##,
+                escape_xml(line)
+            ));
+            ay += 36;
+        }
+        ay += 4;
+        for item in &advisories {
+            parts.push(format!(
+                r##"<rect x="90" y="{}" width="9" height="9" rx="2" fill="#000000"/>"##,
+                ay - 16
+            ));
+            parts.push(format!(
+                r##"<text x="112" y="{ay}" font-family="{font_family}" font-size="23" font-weight="500" fill="#222222">{}</text>"##,
+                escape_xml(&truncate_text(item, 41.0))
+            ));
+            ay += 34;
+        }
     }
 
     // Timeline rows
@@ -1470,6 +2036,7 @@ pub fn render_weather_svg(
             options.footer.as_ref(),
             &fallback_footer,
             options.timezone_offset_minutes,
+            options.right_panel_mode,
         );
         let fit = build_fitted_transform(
             BASE_PORTRAIT_WIDTH,
@@ -1490,6 +2057,7 @@ pub fn render_weather_svg(
         options.footer.as_ref(),
         &fallback_footer,
         options.timezone_offset_minutes,
+        options.right_panel_mode,
     );
     let fit = build_fitted_transform(
         BASE_LANDSCAPE_WIDTH,

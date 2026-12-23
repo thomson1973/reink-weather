@@ -263,6 +263,16 @@ export const DATABASE_MIGRATIONS: readonly DatabaseMigration[] = [
       ALTER TABLE provider_configs ADD COLUMN api_key TEXT;
     `,
   },
+  {
+    version: 7,
+    name: '007_eink_right_panel_mode',
+    sql: `
+      ALTER TABLE eink_devices ADD COLUMN right_panel_mode TEXT NOT NULL DEFAULT 'summary'
+        CHECK (right_panel_mode IN ('summary', 'forecast-7d'));
+      ALTER TABLE kindle_settings ADD COLUMN right_panel_mode TEXT NOT NULL DEFAULT 'summary'
+        CHECK (right_panel_mode IN ('summary', 'forecast-7d'));
+    `,
+  },
 ];
 
 /**

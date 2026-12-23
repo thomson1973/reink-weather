@@ -1,16 +1,17 @@
 use std::path::PathBuf;
 
 use reink_standalone::model::{
-    ConfidenceLevel, DateRange, LocationRef, SegmentSourceType, SummaryFocusDay, SummaryMode,
-    SynthesizedForecastResponse, SynthesizedForecastSegment, SynthesizedForecastSummary,
-    SynthesizedForecastSummaryFocus, SynthesizedPrecipitation, SynthesizedTemperature,
-    WeatherCondition,
+    ConfidenceLevel, DailyForecastPoint, DateRange, LocationRef, RightPanelMode,
+    SegmentSourceType, SummaryFocusDay, SummaryMode, SynthesizedForecastResponse,
+    SynthesizedForecastSegment, SynthesizedForecastSummary, SynthesizedForecastSummaryFocus,
+    SynthesizedPrecipitation, SynthesizedTemperature, WeatherCondition,
 };
 use reink_standalone::render::boot_guard_svg::{
     BootGuardRenderOptions, compute_boot_guard_hitboxes, render_boot_guard_svg,
 };
 use reink_standalone::render::weather_svg::{
-    WeatherRenderOptions, consolidate_display_segments, render_weather_svg,
+    DailyAlertBadgeKind, WeatherRenderOptions, consolidate_display_segments, render_weather_svg,
+    resolve_daily_alert_badge,
 };
 use reink_standalone::render::{
     DisplaySpec, FooterStatus, Orientation, load_fonts, render_boot_guard_png, render_weather_png,
@@ -189,6 +190,8 @@ fn sample_forecast() -> SynthesizedForecastResponse {
                 confidence: ConfidenceLevel::High,
             },
         ],
+        daily_forecast: None,
+        daily_forecast_location_label: None,
     }
 }
 
@@ -234,6 +237,7 @@ fn renders_weather_svg_and_png_for_clara_2e_orientations() {
     // 1. Device-rotated landscape-right (1072x1448)
     let opts = WeatherRenderOptions {
         orientation: Orientation::LandscapeRight,
+        right_panel_mode: RightPanelMode::Summary,
         preview: false,
         spec: clara_spec.clone(),
         font_family: fonts.css_font_family.clone(),
@@ -268,6 +272,7 @@ fn renders_weather_svg_and_png_for_clara_2e_orientations() {
     // 2. Preview landscape (1448x1072, not rotated)
     let preview_opts = WeatherRenderOptions {
         orientation: Orientation::LandscapeRight,
+        right_panel_mode: RightPanelMode::Summary,
         preview: true,
         spec: clara_spec.clone(),
         font_family: fonts.css_font_family.clone(),
@@ -281,6 +286,7 @@ fn renders_weather_svg_and_png_for_clara_2e_orientations() {
     // 3. Portrait (1072x1448, not rotated)
     let portrait_opts = WeatherRenderOptions {
         orientation: Orientation::Portrait,
+        right_panel_mode: RightPanelMode::Summary,
         preview: false,
         spec: clara_spec,
         font_family: fonts.css_font_family.clone(),
@@ -303,6 +309,178 @@ fn does_not_orphan_trailing_percent_in_headline_wrap() {
         "expected headline to keep trailing 30% on the same line"
     );
     assert!(!svg.svg.contains(">%</text>"));
+}
+
+#[test]
+fn resolves_daily_alert_badges_with_strict_priority() {
+    let rain_and_cold = DailyForecastPoint {
+        date: "2026-12-24".to_string(),
+        temp_min_c: 10.0,
+        temp_max_c: 14.0,
+        condition: WeatherCondition::Rain,
+        weather_text: None,
+        precipitation_probability: Some(70),
+        sources: None,
+    };
+    assert_eq!(resolve_daily_alert_badge(&rain_and_cold), Some(DailyAlertBadgeKind::Rain));
+
+    let rain_and_hot = DailyForecastPoint {
+        date: "2026-07-15".to_string(),
+        temp_min_c: 27.0,
+        temp_max_c: 36.0,
+        condition: WeatherCondition::PartlyCloudy,
+        weather_text: None,
+        precipitation_probability: Some(50),
+        sources: None,
+    };
+    assert_eq!(resolve_daily_alert_badge(&rain_and_hot), Some(DailyAlertBadgeKind::Rain));
+
+    let cold_only = DailyForecastPoint {
+        date: "2026-12-25".to_string(),
+        temp_min_c: 12.0,
+        temp_max_c: 18.0,
+        condition: WeatherCondition::Cloudy,
+        weather_text: None,
+        precipitation_probability: Some(20),
+        sources: None,
+    };
+    assert_eq!(resolve_daily_alert_badge(&cold_only), Some(DailyAlertBadgeKind::Cold));
+
+    let heat_only = DailyForecastPoint {
+        date: "2026-07-16".to_string(),
+        temp_min_c: 26.0,
+        temp_max_c: 35.0,
+        condition: WeatherCondition::Clear,
+        weather_text: None,
+        precipitation_probability: Some(10),
+        sources: None,
+    };
+    assert_eq!(resolve_daily_alert_badge(&heat_only), Some(DailyAlertBadgeKind::Heat));
+
+    let mild = DailyForecastPoint {
+        date: "2026-12-26".to_string(),
+        temp_min_c: 15.0,
+        temp_max_c: 24.0,
+        condition: WeatherCondition::PartlyCloudy,
+        weather_text: None,
+        precipitation_probability: Some(20),
+        sources: None,
+    };
+    assert_eq!(resolve_daily_alert_badge(&mild), None);
+}
+
+#[test]
+fn renders_7day_temperature_curve_with_default_and_multilocation_titles() {
+    let fonts = load_fonts(&bundled_font_paths()).expect("bundled fonts");
+    let mut forecast = sample_forecast();
+    forecast.daily_forecast = Some(vec![
+        DailyForecastPoint {
+            date: "2026-12-15".to_string(),
+            temp_min_c: 16.0,
+            temp_max_c: 24.0,
+            condition: WeatherCondition::Rain,
+            weather_text: None,
+            precipitation_probability: Some(70),
+            sources: Some(vec!["cwa".to_string()]),
+        },
+        DailyForecastPoint {
+            date: "2026-12-16".to_string(),
+            temp_min_c: 11.0,
+            temp_max_c: 17.0,
+            condition: WeatherCondition::Cloudy,
+            weather_text: None,
+            precipitation_probability: Some(20),
+            sources: Some(vec!["cwa".to_string()]),
+        },
+        DailyForecastPoint {
+            date: "2026-12-17".to_string(),
+            temp_min_c: 12.0,
+            temp_max_c: 21.0,
+            condition: WeatherCondition::Clear,
+            weather_text: None,
+            precipitation_probability: Some(10),
+            sources: Some(vec!["cwa".to_string()]),
+        },
+        DailyForecastPoint {
+            date: "2026-12-18".to_string(),
+            temp_min_c: 16.0,
+            temp_max_c: 25.0,
+            condition: WeatherCondition::PartlyCloudy,
+            weather_text: None,
+            precipitation_probability: Some(15),
+            sources: Some(vec!["cwa".to_string()]),
+        },
+        DailyForecastPoint {
+            date: "2026-12-19".to_string(),
+            temp_min_c: 19.0,
+            temp_max_c: 28.0,
+            condition: WeatherCondition::Clear,
+            weather_text: None,
+            precipitation_probability: Some(10),
+            sources: Some(vec!["cwa".to_string()]),
+        },
+        DailyForecastPoint {
+            date: "2026-12-20".to_string(),
+            temp_min_c: 25.0,
+            temp_max_c: 36.0,
+            condition: WeatherCondition::Clear,
+            weather_text: None,
+            precipitation_probability: Some(10),
+            sources: Some(vec!["cwa".to_string()]),
+        },
+        DailyForecastPoint {
+            date: "2026-12-21".to_string(),
+            temp_min_c: 23.0,
+            temp_max_c: 35.0,
+            condition: WeatherCondition::Rain,
+            weather_text: None,
+            precipitation_probability: Some(60),
+            sources: Some(vec!["cwa".to_string()]),
+        },
+    ]);
+    forecast.daily_forecast_location_label = Some("臺北市大安區".to_string());
+
+    let clara_spec = DisplaySpec::from_dimensions(1072, 1448, "kobo-clara-2e", None);
+    let curve_opts = WeatherRenderOptions {
+        orientation: Orientation::LandscapeRight,
+        right_panel_mode: RightPanelMode::Forecast7d,
+        preview: true,
+        spec: clara_spec.clone(),
+        font_family: fonts.css_font_family.clone(),
+        footer: None,
+        timezone_offset_minutes: 480,
+    };
+
+    // Single default location keeps clean title without redundant location suffix
+    let default_svg = render_weather_svg(&forecast, &curve_opts);
+    assert!(default_svg.svg.contains("未來 7 日氣溫"));
+    assert!(!default_svg.svg.contains("重點摘要與提醒"));
+    assert!(default_svg.svg.contains(r##"fill="#DFDFDF""##));
+    assert!(default_svg.svg.contains("36°"));
+    assert!(default_svg.svg.contains("11°"));
+
+    // Multi-location schedule-driven forecast explicitly tags the default location in the 7-day title
+    forecast.resolved_by = "mixed".to_string();
+    forecast.summary.location_label = "臺北市大安區 → 新竹市東區".to_string();
+    let mixed_svg = render_weather_svg(&forecast, &curve_opts);
+    assert!(mixed_svg.svg.contains("未來 7 日 · 臺北市大安區"));
+
+    let png = render_weather_png(&forecast, curve_opts, &fonts).expect("7d curve png");
+    assert_eq!((png.width, png.height), (1448, 1072));
+    assert!(png.png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let portrait_opts = WeatherRenderOptions {
+        orientation: Orientation::Portrait,
+        right_panel_mode: RightPanelMode::Forecast7d,
+        preview: false,
+        spec: clara_spec,
+        font_family: fonts.css_font_family.clone(),
+        footer: None,
+        timezone_offset_minutes: 480,
+    };
+    let portrait_svg = render_weather_svg(&forecast, &portrait_opts);
+    assert!(portrait_svg.svg.contains("未來 7 日 · 臺北市大安區"));
+    assert!(portrait_svg.svg.contains(r##"fill="#DFDFDF""##));
 }
 
 #[test]

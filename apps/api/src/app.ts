@@ -17,6 +17,7 @@ import {
   EINK_CUSTOM_DIMENSION_MIN,
   EINK_DEVICE_PROFILES,
   EINK_DEVICE_PROFILE_IDS,
+  EINK_RIGHT_PANEL_MODES,
   EinkDeviceKioskRequestSchema,
   EinkDeviceLightRequestSchema,
   EinkDevicePullReportRequestSchema,
@@ -52,6 +53,7 @@ import {
   findTaiwanTownshipsByCounty,
   type EinkDevice,
   type EinkDeviceProfileId,
+  type EinkRightPanelMode,
   type EventSource,
   type HealthResponse,
   type KindleOrientation,
@@ -222,6 +224,24 @@ function parseKindleOrientation(
     400,
     'INVALID_INPUT',
     `Invalid Kindle orientation "${value}" (expected landscape-right, landscape-left, or portrait)`,
+  );
+}
+
+function parseEinkRightPanelMode(
+  value: string | undefined,
+  fallback: EinkRightPanelMode,
+): EinkRightPanelMode {
+  if (!value || value.trim() === '') {
+    return fallback;
+  }
+  const normalized = value.trim().toLowerCase();
+  if (normalized === 'summary' || normalized === 'forecast-7d') {
+    return normalized;
+  }
+  throw new ApiError(
+    400,
+    'INVALID_INPUT',
+    `Invalid rightPanel "${value}" (expected ${EINK_RIGHT_PANEL_MODES.join(' or ')})`,
   );
 }
 
@@ -634,6 +654,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const endTime = c.req.query('endTime') || undefined;
     const locationId = c.req.query('locationId') || undefined;
     const refresh = parseRefreshFlag(c.req.query('refresh'));
+    const includeDailyForecast = parseRefreshFlag(c.req.query('includeDaily'));
     const summaryMode = parseOptionalSummaryMode(c.req.query('summaryMode'));
 
     const forecast = await forecastService.queryForecast({
@@ -641,6 +662,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       endTime,
       locationId,
       refresh,
+      includeDailyForecast,
       summaryMode,
       signal: c.req.raw.signal,
     });
@@ -730,6 +752,15 @@ export function createApp(options: CreateAppOptions = {}): Hono {
         ? legacyKindleSettings.orientation
         : 'landscape-right';
     const orientation = parseKindleOrientation(c.req.query('orientation'), defaultOrientation);
+    const defaultRightPanelMode: EinkRightPanelMode = boundDevice
+      ? boundDevice.rightPanelMode
+      : legacyKindleSettings
+        ? legacyKindleSettings.rightPanelMode
+        : 'summary';
+    const rightPanelMode = parseEinkRightPanelMode(
+      c.req.query('rightPanel') ?? c.req.query('rightPanelMode'),
+      defaultRightPanelMode,
+    );
     const preview = parseRefreshFlag(c.req.query('preview'));
 
     const mode = parseOptionalKindleMode(
@@ -796,6 +827,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       locationId,
       refresh,
       summaryMode,
+      includeDailyForecast: rightPanelMode === 'forecast-7d',
       signal: c.req.raw.signal,
     });
 
@@ -855,6 +887,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
     const rendered = renderKindleWeatherPng(forecast, {
       ...(options.eink?.renderPngOptions ?? options.kindle?.renderPngOptions ?? {}),
       orientation,
+      rightPanelMode,
       preview,
       ...(renderTarget.deviceProfileId !== undefined
         ? { deviceProfileId: renderTarget.deviceProfileId }
@@ -873,6 +906,7 @@ export function createApp(options: CreateAppOptions = {}): Hono {
       'Cache-Control': 'no-store',
       'X-Eink-Device': rendered.deviceProfileId,
       'X-Eink-Orientation': rendered.orientation,
+      'X-Eink-Right-Panel': rightPanelMode,
       'X-Eink-Dimensions': dimensions,
       'X-Kindle-Orientation': rendered.orientation,
       'X-Kindle-Dimensions': dimensions,

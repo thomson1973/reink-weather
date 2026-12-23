@@ -18,6 +18,7 @@ import {
   renderEinkWeatherSvg,
   renderKindleWeatherPng,
   renderKindleWeatherSvg,
+  resolveDailyAlertBadge,
   selectDefaultFontFiles,
 } from '../src/render/index.js';
 
@@ -744,4 +745,299 @@ describe('Multi-resolution E-Ink render endpoints (/api/render/profiles & /api/r
       '/System/Library/Fonts/PingFang.ttc',
     ]);
   });
+});
+
+describe('7-day temperature curve right panel & alert badge priority', () => {
+  it('applies strict priority (rain > cold <= 12C > heat >= 35C > none) for daily alert badges', () => {
+    // Rain takes priority even when temperature is also <= 12C or >= 35C
+    expect(
+      resolveDailyAlertBadge({
+        date: '2026-12-24',
+        tempMinC: 10,
+        tempMaxC: 14,
+        condition: 'rain',
+        precipitationProbability: 70,
+      }),
+    ).toBe('rain');
+    expect(
+      resolveDailyAlertBadge({
+        date: '2026-07-15',
+        tempMinC: 27,
+        tempMaxC: 36,
+        condition: 'partly_cloudy',
+        precipitationProbability: 50,
+      }),
+    ).toBe('rain');
+    // Rainy condition with CWA 1-week fallback PoP=40 still gets droplet
+    expect(
+      resolveDailyAlertBadge({
+        date: '2026-12-27',
+        tempMinC: 16,
+        tempMaxC: 20,
+        condition: 'rain',
+        precipitationProbability: 40,
+      }),
+    ).toBe('rain');
+
+    // Cold threshold: rounded tempMinC <= 12
+    expect(
+      resolveDailyAlertBadge({
+        date: '2026-12-25',
+        tempMinC: 12,
+        tempMaxC: 18,
+        condition: 'cloudy',
+        precipitationProbability: 20,
+      }),
+    ).toBe('cold');
+    expect(
+      resolveDailyAlertBadge({
+        date: '2026-12-25',
+        tempMinC: 12.6,
+        tempMaxC: 19,
+        condition: 'clear',
+        precipitationProbability: 10,
+      }),
+    ).toBeNull();
+
+    // Heat threshold: rounded tempMaxC >= 35
+    expect(
+      resolveDailyAlertBadge({
+        date: '2026-07-16',
+        tempMinC: 27,
+        tempMaxC: 35,
+        condition: 'clear',
+        precipitationProbability: 10,
+      }),
+    ).toBe('heat');
+    expect(
+      resolveDailyAlertBadge({
+        date: '2026-07-16',
+        tempMinC: 26,
+        tempMaxC: 34.4,
+        condition: 'clear',
+        precipitationProbability: 10,
+      }),
+    ).toBeNull();
+
+    // Mild & dry day shows no badge
+    expect(
+      resolveDailyAlertBadge({
+        date: '2026-12-26',
+        tempMinC: 17,
+        tempMaxC: 25,
+        condition: 'partly_cloudy',
+        precipitationProbability: 20,
+      }),
+    ).toBeNull();
+  });
+
+  it('renders 7-day smooth temperature curves with gray ribbon in both landscape and portrait without altering default summary', () => {
+    const sampleDaily: NonNullable<SynthesizedForecastResponse['dailyForecast']> = [
+      { date: '2026-12-13', tempMinC: 16, tempMaxC: 24, condition: 'partly_cloudy', precipitationProbability: 20 },
+      { date: '2026-12-14', tempMinC: 15, tempMaxC: 20, condition: 'rain', precipitationProbability: 70 },
+      { date: '2026-12-15', tempMinC: 11, tempMaxC: 17, condition: 'cloudy', precipitationProbability: 20 },
+      { date: '2026-12-16', tempMinC: 12, tempMaxC: 21, condition: 'clear', precipitationProbability: 10 },
+      { date: '2026-12-17', tempMinC: 15, tempMaxC: 23, condition: 'partly_cloudy', precipitationProbability: 15 },
+      { date: '2026-12-18', tempMinC: 18, tempMaxC: 26, condition: 'clear', precipitationProbability: 10 },
+      { date: '2026-12-19', tempMinC: 24, tempMaxC: 35, condition: 'clear', precipitationProbability: 10 },
+    ];
+    const forecast = makeSampleForecast({ dailyForecast: sampleDaily });
+
+    // Default remains summary panel
+    const defaultLandscape = renderKindleWeatherSvg(forecast, { preview: true });
+    expect(defaultLandscape.svg).toContain('重點摘要與提醒');
+    expect(defaultLandscape.svg).not.toContain('未來 7 日氣溫');
+
+    // Landscape 7-day curve mode
+    const curveLandscape = renderKindleWeatherSvg(forecast, {
+      preview: true,
+      rightPanelMode: 'forecast-7d',
+    });
+    expect(curveLandscape.svg).toContain('未來 7 日氣溫');
+    expect(curveLandscape.svg).not.toContain('重點摘要與提醒');
+    expect(curveLandscape.svg).toContain('fill="#DFDFDF"');
+    expect(curveLandscape.svg).toContain('今天');
+    expect(curveLandscape.svg).toContain('週一');
+    expect(curveLandscape.svg).toContain('35°');
+    expect(curveLandscape.svg).toContain('11°');
+
+    // Portrait 7-day curve mode
+    const curvePortrait = renderKindleWeatherSvg(forecast, {
+      orientation: 'portrait',
+      rightPanelMode: 'forecast-7d',
+    });
+    expect(curvePortrait.svg).toContain('未來 7 日氣溫');
+    expect(curvePortrait.svg).toContain('fill="#DFDFDF"');
+    expect(curvePortrait.svg).toContain('35°');
+
+    // Multi-location schedule-driven forecast explicitly tags default location in 7-day header
+    const mixedForecast = makeSampleForecast({
+      resolvedBy: 'mixed',
+      summary: {
+        ...forecast.summary,
+        locationLabel: '臺北市大安區 → 新竹市東區',
+      },
+      dailyForecast: sampleDaily,
+      dailyForecastLocationLabel: '臺北市大安區',
+    });
+    const mixedLandscape = renderKindleWeatherSvg(mixedForecast, {
+      preview: true,
+      rightPanelMode: 'forecast-7d',
+    });
+    expect(mixedLandscape.svg).toContain('未來 7 日 · 臺北市大安區');
+    const mixedPortrait = renderKindleWeatherSvg(mixedForecast, {
+      orientation: 'portrait',
+      rightPanelMode: 'forecast-7d',
+    });
+    expect(mixedPortrait.svg).toContain('未來 7 日 · 臺北市大安區');
+  });
+
+  it('uses CWA primary for 7-day daily forecast, falls back to Open-Meteo on failure, and persists rightPanelMode per device', async () => {
+    const nowDate = new Date('2026-12-13T08:00:00+08:00');
+    const db = createWeatherDatabase({ path: ':memory:', now: () => nowDate });
+    const daan: LocationRef = {
+      id: 'tw-taipei-daan',
+      name: '臺北市大安區',
+      countryCode: 'TW',
+      county: '臺北市',
+      township: '大安區',
+      lat: 25.0282,
+      lon: 121.5264,
+    };
+    db.defaultLocations.create({ id: 'dl-daan', location: daan, isPrimary: true });
+
+    let cwaDailyCalls = 0;
+    let openMeteoDailyCalls = 0;
+    let failCwaDaily = false;
+
+    const make7DaySlots = (providerId: string, baseMin: number): NormalizedForecastSlot[] =>
+      Array.from({ length: 7 }, (_, i) => {
+        const day = String(13 + i).padStart(2, '0');
+        const nextDay = String(14 + i).padStart(2, '0');
+        return {
+          provider: providerId,
+          locationId: daan.id,
+          startTime: `2026-12-${day}T06:00:00+08:00`,
+          endTime: `2026-12-${nextDay}T06:00:00+08:00`,
+          temperature: { minC: baseMin + i, maxC: baseMin + 8 + i },
+          precipitation: { probability: i === 2 ? 70 : 15 },
+          weatherCode: i === 2 ? 'rain' : 'partly_cloudy',
+          weatherText: i === 2 ? '陰短暫雨' : '晴時多雲',
+          fetchedAt: '2026-12-13T08:00:00+08:00',
+        };
+      });
+
+    const cwaMock: WeatherProvider = {
+      id: 'cwa',
+      name: 'CWA Mock',
+      defaultFetchIntervalMinutes: 30,
+      supportsLocation: () => true,
+      supportsDailyForecast: () => true,
+      getDailyDatasetKey: () => 'F-D0047-063',
+      async fetchForecast() {
+        return [
+          {
+            provider: 'cwa',
+            locationId: daan.id,
+            startTime: '2026-12-13T09:00:00+08:00',
+            endTime: '2026-12-13T12:00:00+08:00',
+            temperature: { minC: 18, maxC: 22 },
+            precipitation: { probability: 20 },
+            weatherCode: 'partly_cloudy',
+            weatherText: '晴時多雲',
+            fetchedAt: '2026-12-13T08:00:00+08:00',
+          },
+        ];
+      },
+      async fetchDailyForecast() {
+        cwaDailyCalls += 1;
+        if (failCwaDaily) {
+          throw new Error('CWA 1-week upstream timeout');
+        }
+        return make7DaySlots('cwa', 14);
+      },
+    };
+
+    const openMeteoMock: WeatherProvider = {
+      id: 'open-meteo',
+      name: 'Open-Meteo Mock',
+      defaultFetchIntervalMinutes: 30,
+      supportsLocation: () => true,
+      supportsDailyForecast: () => true,
+      getDailyDatasetKey: () => 'open-meteo:best_match:daily8d',
+      async fetchForecast() {
+        return [
+          {
+            provider: 'open-meteo',
+            locationId: daan.id,
+            startTime: '2026-12-13T09:00:00+08:00',
+            endTime: '2026-12-13T12:00:00+08:00',
+            temperature: { minC: 18, maxC: 23 },
+            precipitation: { probability: 15 },
+            weatherCode: 'partly_cloudy',
+            weatherText: '晴時多雲',
+            fetchedAt: '2026-12-13T08:00:00+08:00',
+          },
+        ];
+      },
+      async fetchDailyForecast() {
+        openMeteoDailyCalls += 1;
+        return make7DaySlots('open-meteo', 12);
+      },
+    };
+
+    const app = createApp({
+      db,
+      providers: [cwaMock, openMeteoMock],
+      now: () => nowDate,
+    });
+
+    // 1. Default summary render does NOT trigger daily fetches
+    const defaultRes = await app.request('/api/render/eink.png?preview=true');
+    expect(defaultRes.status).toBe(200);
+    expect(defaultRes.headers.get('x-eink-right-panel')).toBe('summary');
+    expect(cwaDailyCalls).toBe(0);
+    expect(openMeteoDailyCalls).toBe(0);
+
+    // 2. Requesting includeDaily=true prefers CWA primary (Option A) and skips Open-Meteo daily
+    const forecastRes = await app.request('/api/forecast?includeDaily=true');
+    expect(forecastRes.status).toBe(200);
+    const forecastJson = (await forecastRes.json()) as SynthesizedForecastResponse;
+    expect(forecastJson.dailyForecast).toHaveLength(7);
+    expect(forecastJson.dailyForecast?.[0]?.sources).toContain('cwa');
+    expect(cwaDailyCalls).toBe(1);
+    expect(openMeteoDailyCalls).toBe(0);
+
+    // 3. Persist rightPanelMode='forecast-7d' on device and render PNG using persisted setting (uses cached CWA daily)
+    const patchRes = await app.request('/api/eink/devices/kindle-default', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rightPanelMode: 'forecast-7d' }),
+    });
+    expect(patchRes.status).toBe(200);
+    const updatedDevice = (await patchRes.json()) as { rightPanelMode: string };
+    expect(updatedDevice.rightPanelMode).toBe('forecast-7d');
+
+    const deviceRenderRes = await app.request('/api/render/eink.png?deviceId=kindle-default&preview=true');
+    expect(deviceRenderRes.status).toBe(200);
+    expect(deviceRenderRes.headers.get('x-eink-right-panel')).toBe('forecast-7d');
+    const pngBuf = Buffer.from(await deviceRenderRes.arrayBuffer());
+    expect(pngBuf.subarray(0, 8).equals(PNG_SIGNATURE)).toBe(true);
+    expect(cwaDailyCalls).toBe(1); // served from SQLite forecast_cache
+
+    // 4. When CWA 1-week fails and cache is cleared, falls back automatically to Open-Meteo daily
+    db.forecastCache.deleteByProvider('cwa');
+    failCwaDaily = true;
+    const fallbackRes = await app.request('/api/forecast?includeDaily=true&refresh=true');
+    expect(fallbackRes.status).toBe(200);
+    const fallbackJson = (await fallbackRes.json()) as SynthesizedForecastResponse;
+    expect(fallbackJson.dailyForecast).toHaveLength(7);
+    expect(fallbackJson.dailyForecast?.[0]?.sources).toEqual(['open-meteo']);
+    expect(openMeteoDailyCalls).toBe(1);
+
+    // 5. Invalid rightPanel query param returns 400
+    expect((await app.request('/api/render/eink.png?rightPanel=invalid')).status).toBe(400);
+
+    db.close();
+  }, 20_000);
 });

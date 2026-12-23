@@ -440,6 +440,67 @@ export class CwaProvider implements WeatherProvider {
     return this.datasetId;
   }
 
+  supportsDailyForecast(location: LocationRef): boolean {
+    if (!this.supportsLocation(location)) {
+      return false;
+    }
+    const trimmedTownship = location.township?.trim();
+    if (!trimmedTownship) {
+      return false;
+    }
+    return findCwaCountyDatasets(location.county) !== undefined;
+  }
+
+  getDailyDatasetKey(location: LocationRef): string {
+    const datasets = findCwaCountyDatasets(location.county);
+    if (datasets && location.township?.trim()) {
+      return datasets.oneWeek;
+    }
+    return this.datasetId;
+  }
+
+  async fetchDailyForecast(
+    location: LocationRef,
+    signal?: AbortSignal,
+  ): Promise<NormalizedForecastSlot[]> {
+    if (!this.supportsDailyForecast(location)) {
+      throw new CwaProviderError(
+        'UNSUPPORTED_LOCATION',
+        `CWA 1-week daily forecast requires a supported Taiwan township location (got "${location.name}")`,
+      );
+    }
+
+    const apiKey = this.resolveApiKey();
+    if (!apiKey) {
+      throw new CwaProviderError(
+        'MISSING_API_KEY',
+        '尚未設定中央氣象署 CWA 授權碼（可於後台「氣象來源」頁面填入，或設定環境變數 CWA_API_KEY）',
+      );
+    }
+
+    const canonicalCounty = findTaiwanCountyByName(location.county)!.county;
+    const townshipRef = findTaiwanTownshipByName(canonicalCounty, location.township!.trim());
+    const datasets = findCwaCountyDatasets(canonicalCounty);
+    if (!townshipRef?.township || !datasets) {
+      throw new CwaProviderError(
+        'UNSUPPORTED_LOCATION',
+        `CWA provider cannot map township "${canonicalCounty}${location.township ?? ''}" to an F-D0047 1-week dataset`,
+      );
+    }
+
+    const canonicalTownship = townshipRef.township;
+    const targetLabel = `${canonicalCounty}${canonicalTownship}`;
+    const rawJson = await this.fetchDatasetJson(
+      datasets.oneWeek,
+      { LocationName: canonicalTownship },
+      targetLabel,
+      apiKey,
+      signal,
+    );
+    const fetchedAt = formatTaipeiIsoTimestamp(this.now());
+    return parseCwaTownship1WeekForecast(rawJson, location, fetchedAt);
+  }
+
   async fetchForecast(
     location: LocationRef,
     signal?: AbortSignal,

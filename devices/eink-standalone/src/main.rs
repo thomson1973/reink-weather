@@ -1087,6 +1087,7 @@ fn run() -> Result<(), String> {
 
             let opts = WeatherRenderOptions {
                 orientation,
+                right_panel_mode: config.display.right_panel_mode,
                 preview: args.preview,
                 spec,
                 font_family: fonts.css_font_family.clone(),
@@ -1165,6 +1166,7 @@ fn run() -> Result<(), String> {
 
             let opts = WeatherRenderOptions {
                 orientation,
+                right_panel_mode: config.display.right_panel_mode,
                 preview: args.preview,
                 spec,
                 font_family: fonts.css_font_family.clone(),

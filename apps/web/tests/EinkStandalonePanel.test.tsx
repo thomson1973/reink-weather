@@ -32,6 +32,7 @@ function makeDevice(driver: 'kobo' | 'kindle' | 'generic-pull'): EinkDeviceRespo
     sshHost: driver === 'generic-pull' ? undefined : driver,
     sshWifiHost: driver === 'generic-pull' ? undefined : driver,
     orientation: 'landscape-right',
+    rightPanelMode: 'summary',
     hours: 24,
     frontlight: 0,
     warmth: driver === 'kobo' ? 9 : undefined,

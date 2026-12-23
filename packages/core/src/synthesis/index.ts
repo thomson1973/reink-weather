@@ -7,6 +7,11 @@ export {
   type BuildHeadlineInput,
 } from './advisories.js';
 export {
+  aggregateSlotsToDailyForecast,
+  toLocalDateKey,
+  type AggregateDailyForecastOptions,
+} from './daily-forecast.js';
+export {
   WEATHER_CONDITION_SEVERITY,
   alignAndFuseOutcomes,
   computeComparableRainProbabilities,

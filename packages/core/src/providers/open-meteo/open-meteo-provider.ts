@@ -7,6 +7,7 @@ import {
 import type { WeatherProvider } from '../../provider.js';
 import { formatTaipeiIsoTimestamp } from '../cwa/cwa-provider.js';
 import {
+  OpenMeteoDailyForecastResponseSchema,
   OpenMeteoErrorResponseSchema,
   OpenMeteoForecastResponseSchema,
 } from './schema.js';
@@ -24,6 +25,9 @@ export const OPEN_METEO_DEFAULT_TIMEOUT_MS = 10_000;
 
 export const OPEN_METEO_HOURLY_FIELDS =
   'temperature_2m,apparent_temperature,precipitation_probability,precipitation,weather_code';
+export const OPEN_METEO_DAILY_FIELDS =
+  'temperature_2m_max,temperature_2m_min,weather_code,precipitation_probability_max';
+export const OPEN_METEO_DAILY_FORECAST_DAYS = 8;
 
 export type OpenMeteoProviderErrorCode =
   | 'UNSUPPORTED_LOCATION'
@@ -76,6 +80,8 @@ export interface ParseOpenMeteoOptions {
 }
 
 const LOCAL_ISO_HOUR_RE = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})(?::(\d{2}))?$/;
+const LOCAL_ISO_DATE_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 const WMO_LIGHT_DRIZZLE_CODE = 51;
 const DRIZZLE_FILTER_MAX_POP = 30;
 const THREE_HOURS_MS = 3 * 60 * 60 * 1000;
@@ -400,6 +406,111 @@ export function parseOpenMeteoForecast(
   return slots;
 }
 
+/**
+ * 將 Open-Meteo `/v1/forecast` 逐日預報（daily）回應解析為每日 24 小時之 NormalizedForecastSlot[]。
+ */
+export function parseOpenMeteoDailyForecast(
+  rawPayload: unknown,
+  location: LocationRef,
+  fetchedAt: string,
+): NormalizedForecastSlot[] {
+  const apiError = OpenMeteoErrorResponseSchema.safeParse(rawPayload);
+  if (apiError.success) {
+    throw new OpenMeteoProviderError(
+      'INVALID_RESPONSE',
+      `Open-Meteo API error: ${apiError.data.reason ?? 'unknown reason'}`,
+    );
+  }
+
+  const parsed = OpenMeteoDailyForecastResponseSchema.safeParse(rawPayload);
+  if (!parsed.success) {
+    throw new OpenMeteoProviderError(
+      'INVALID_RESPONSE',
+      `Open-Meteo daily response schema validation failed: ${parsed.error.issues
+        .map((issue) => `${issue.path.join('.') || '<root>'}: ${issue.message}`)
+        .join('; ')}`,
+      { cause: parsed.error },
+    );
+  }
+
+  const utcOffsetSeconds = parsed.data.utc_offset_seconds ?? 8 * 3600;
+  const { daily } = parsed.data;
+  const slots: NormalizedForecastSlot[] = [];
+
+  for (let i = 0; i < daily.time.length; i += 1) {
+    const rawDate = daily.time[i]!.trim();
+    const match = LOCAL_ISO_DATE_RE.exec(rawDate);
+    if (!match) {
+      throw new OpenMeteoProviderError(
+        'INVALID_RESPONSE',
+        `Invalid Open-Meteo daily date: "${rawDate}"`,
+      );
+    }
+
+    const rawMax = daily.temperature_2m_max[i];
+    const rawMin = daily.temperature_2m_min[i];
+    if (
+      typeof rawMax !== 'number' ||
+      !Number.isFinite(rawMax) ||
+      typeof rawMin !== 'number' ||
+      !Number.isFinite(rawMin)
+    ) {
+      continue;
+    }
+
+    const minC = roundToOneDecimal(Math.min(rawMin, rawMax));
+    const maxC = roundToOneDecimal(Math.max(rawMin, rawMax));
+
+    const rawWmo = daily.weather_code?.[i];
+    const mapped =
+      typeof rawWmo === 'number' && Number.isFinite(rawWmo)
+        ? mapWmoWeatherCode(Math.round(rawWmo))
+        : { condition: 'unknown' as const, text: '天氣變化' };
+
+    const rawPop = daily.precipitation_probability_max?.[i];
+    const probabilityAvailable = typeof rawPop === 'number' && Number.isFinite(rawPop);
+    const probability = probabilityAvailable
+      ? clamp(Math.round(rawPop), 0, 100)
+      : estimateFallbackProbability(undefined, mapped.condition, OPEN_METEO_DEFAULT_DRIZZLE_MAX_MM);
+
+    const year = Number(match[1]);
+    const month = Number(match[2]);
+    const day = Number(match[3]);
+    const localStartEpochMs = Date.UTC(year, month - 1, day, 0, 0, 0) - utcOffsetSeconds * 1000;
+    const startTime = formatEpochWithOffset(localStartEpochMs, utcOffsetSeconds);
+    const endTime = formatEpochWithOffset(localStartEpochMs + ONE_DAY_MS, utcOffsetSeconds);
+
+    slots.push(
+      NormalizedForecastSlotSchema.parse({
+        provider: OPEN_METEO_PROVIDER_ID,
+        locationId: location.id,
+        startTime,
+        endTime,
+        temperature: {
+          minC,
+          maxC,
+        },
+        precipitation: {
+          probability,
+          ...(!probabilityAvailable ? { probabilityAvailable: false } : {}),
+        },
+        weatherCode: mapped.condition,
+        weatherText: mapped.text,
+        fetchedAt,
+      }),
+    );
+  }
+
+  if (slots.length === 0) {
+    throw new OpenMeteoProviderError(
+      'INVALID_RESPONSE',
+      'Open-Meteo daily response contained no valid temperature data',
+    );
+  }
+
+  return slots;
+}
+
 function isAbortError(error: unknown): boolean {
   return (
     (error instanceof DOMException && error.name === 'AbortError') ||
@@ -465,6 +576,45 @@ export class OpenMeteoProvider implements WeatherProvider {
     return `open-meteo:${this.model}`;
   }
 
+  supportsDailyForecast(location: LocationRef): boolean {
+    return this.supportsLocation(location);
+  }
+
+  getDailyDatasetKey(): string {
+    return `open-meteo:${this.model}:daily${OPEN_METEO_DAILY_FORECAST_DAYS}d`;
+  }
+
+  buildDailyRequestUrl(location: LocationRef, days = OPEN_METEO_DAILY_FORECAST_DAYS): string {
+    if (!this.supportsLocation(location)) {
+      throw new OpenMeteoProviderError(
+        'UNSUPPORTED_LOCATION',
+        `Open-Meteo requires valid lat/lon coordinates for location "${location.name}" (${location.id})`,
+      );
+    }
+
+    const clampedDays = Math.max(1, Math.min(16, Math.trunc(days)));
+    const url = new URL(this.baseUrl);
+    url.searchParams.set('latitude', String(location.lat));
+    url.searchParams.set('longitude', String(location.lon));
+    url.searchParams.set('daily', OPEN_METEO_DAILY_FIELDS);
+    url.searchParams.set('timezone', this.timezone);
+    url.searchParams.set('forecast_days', String(clampedDays));
+    if (this.model && this.model !== OPEN_METEO_DEFAULT_MODEL) {
+      url.searchParams.set('models', this.model);
+    }
+    return url.toString();
+  }
+
+  async fetchDailyForecast(
+    location: LocationRef,
+    signal?: AbortSignal,
+  ): Promise<NormalizedForecastSlot[]> {
+    const requestUrl = this.buildDailyRequestUrl(location, OPEN_METEO_DAILY_FORECAST_DAYS);
+    const rawJson = await this.fetchJson(requestUrl, signal);
+    const fetchedAt = formatTaipeiIsoTimestamp(this.now());
+    return parseOpenMeteoDailyForecast(rawJson, location, fetchedAt);
+  }
+
   buildRequestUrl(location: LocationRef): string {
     if (!this.supportsLocation(location)) {
       throw new OpenMeteoProviderError(
@@ -490,7 +640,14 @@ export class OpenMeteoProvider implements WeatherProvider {
     signal?: AbortSignal,
   ): Promise<NormalizedForecastSlot[]> {
     const requestUrl = this.buildRequestUrl(location);
+    const rawJson = await this.fetchJson(requestUrl, signal);
+    const fetchedAt = formatTaipeiIsoTimestamp(this.now());
+    return parseOpenMeteoForecast(rawJson, location, fetchedAt, {
+      drizzleMaxMm: this.drizzleMaxMm,
+    });
+  }
 
+  private async fetchJson(requestUrl: string, signal?: AbortSignal): Promise<unknown> {
     const controller = new AbortController();
     let timedOut = false;
 
@@ -554,18 +711,12 @@ export class OpenMeteoProvider implements WeatherProvider {
       );
     }
 
-    let rawJson: unknown;
     try {
-      rawJson = await response.json();
+      return await response.json();
     } catch (error) {
       throw new OpenMeteoProviderError('INVALID_JSON', 'Open-Meteo response body is not valid JSON', {
         cause: error,
       });
     }
-
-    const fetchedAt = formatTaipeiIsoTimestamp(this.now());
-    return parseOpenMeteoForecast(rawJson, location, fetchedAt, {
-      drizzleMaxMm: this.drizzleMaxMm,
-    });
   }
 }
