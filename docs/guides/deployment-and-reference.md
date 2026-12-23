@@ -115,14 +115,14 @@ pnpm start
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/default-locations` | 管理預設關注地區與主預設排序 |
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/schedule-events` | 管理日曆行程（影響預報地區解析） |
 | `GET` / `PATCH` | `/api/providers` | 檢視與調整氣象來源啟停、抓取頻率與權重 |
-| `GET` | `/api/forecast` | 取得綜合預報（支援 `locationId`、`startTime`、`endTime`、`summaryMode`、`refresh`） |
+| `GET` | `/api/forecast` | 取得綜合預報（支援 `locationId`、`startTime`、`endTime`、`summaryMode`、`includeDaily`、`refresh`） |
 
 ### 多解析度電子紙渲染
 
 | 方法 | 路徑 | 說明 |
 | --- | --- | --- |
 | `GET` | `/api/render/profiles` | 取得系統內建電子紙解析度規格清單 |
-| `GET` | `/api/render/eink.png` | 輸出高對比灰階電子紙 PNG（支援 `deviceId`、`device`、`width`、`height`、`orientation`、`preview`、`hours`、`locationId`、`mode=pull` 遙測與回應標頭） |
+| `GET` | `/api/render/eink.png` | 輸出高對比灰階電子紙 PNG（支援 `deviceId`、`device`、`width`、`height`、`orientation`、`rightPanel`（`summary` \| `forecast-7d`）、`preview`、`hours`、`locationId`、`mode=pull` 遙測與 `X-Eink-*` 回應標頭） |
 | `GET` | `/api/render/kindle.png` | Kindle Paperwhite 5 專用渲染端點（保留 100% 向下相容） |
 
 ### 多品牌電子紙裝置控制（ADR-011）與 Standalone 佈署／行程同步（ADR-012 & ADR-013）
@@ -136,7 +136,7 @@ pnpm start
 | `POST` / `GET` | `/api/eink/devices/:id/pull/{start,stop,report}` | 啟動／停止無線 RTC Pull 模式與裝置心跳上報 |
 | `POST` | `/api/eink/devices/:id/standalone/preflight` | 執行 Standalone 本機端＋裝置端唯讀環境檢測（Kobo / Kindle） |
 | `GET` | `/api/eink/devices/:id/standalone/status` | 查詢裝置端 Standalone 安裝、運行、自啟、行程同步摘要、試驗報告與日誌 |
-| `POST` | `/api/eink/devices/:id/standalone/deploy` | 一鍵佈署 Standalone（預設安全常駐模式，支援 `trial` 試驗模式與初始 `schedule.json` 同步） |
+| `POST` | `/api/eink/devices/:id/standalone/deploy` | 一鍵佈署 Standalone（預設安全常駐模式，支援 `trial` 試驗模式、`rightPanelMode` 7 日氣溫曲線切換與初始 `schedule.json` 同步） |
 | `POST` | `/api/eink/devices/:id/standalone/sync-schedule` | 將最新預設地區與未來 N 天預解析行程原子推送至 `schedule.json` 並發 `SIGHUP` 即時熱重載（ADR-013） |
 | `POST` | `/api/eink/devices/:id/standalone/restore` | 安全還原原廠介面（移除自啟、抹除 `CWA_API_KEY`、刪除 `schedule.json` 並恢復原生介面） |
 

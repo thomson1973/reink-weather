@@ -32,6 +32,7 @@
   - 自動計算信心等級（`high` / `medium` / `low`）、過濾毛毛雨雜訊，並在跨決策線分歧時觸發非對稱保守備傘提醒與分歧標記；單一來源異常時自動降級。
 - **多品牌電子紙與三種運作模式（ADR-011 & ADR-012）**
   - **多解析度向量渲染**：純向量 SVG 搭配 `@resvg/resvg-js`（或裝置端純 Rust `resvg`）輸出高對比 8-bit 灰階 PNG，內建 `kindle-pw5`、`kobo-clara-2e`、`kobo-libra-2`、通用 6"/8" 規格與自訂尺寸（`400–3000 px`），自動支援橫／直式旋轉。
+  - **可選 7 日氣溫曲線輔助面板**：電子紙右側（直式為中段）輔助面板預設顯示今日／明日重點摘要與提醒（`summary`），亦可依各裝置於網頁後台、渲染參數（`rightPanel=forecast-7d`）或 Standalone CLI（`--right-panel forecast-7d`）切換為**未來 7 日高低溫曲線與溫差帶**（伺服器端 TS 與裝置端 Rust 雙渲染引擎同步支援）。資料優先整合 CWA 1 週鄉鎮預報（`F-D0047`）並自動備援 Open-Meteo 逐日預報，始終鎖定預設地區、不受跨區行程與預報時數干擾，並依嚴格優先序標示每日重點徽章（降雨水滴 `≥50%` 或雨勢 > 低溫冰晶 `≤12°C` > 高溫火焰 `≥35°C`）。
   - **實機驗證多品牌支援**：支援 **Kindle**（Paperwhite 5 實機驗證）、**Kobo**（Clara 2E 實機驗證，含前光＋ComfortLight 色溫與 **6 秒無重開機熱恢復**）及**通用純網址裝置**（`generic-pull`）。
   - **Kobo & Kindle Standalone 無伺服器模式（ADR-012 & ADR-013）**：雙品牌共用單一 `~3.2 MB` 靜態 Rust ARMv7 執行檔（免 Docker 交叉編譯），不需常駐伺服器、僅連 Wi-Fi 即可獨立抓預報、本機渲染與純電池 RTC 深度休眠；支援 **USB 喚醒離線地點與未來 14 天行程同步（`schedule.json` + `SIGHUP` 即時熱重載、單輪 4 地點上限與同縣市 CWA 快取）**、預設**安全常駐模式（不安裝開機自啟、重開機即可回到原廠介面，不改動 Kindle 唯讀系統）**、雙端環境檢測、可選安全試驗模式與一鍵還原抹除金鑰／行程隱私。
 - **API-first 與 MUI 管理後台**
@@ -113,9 +114,10 @@ reink-weather/
 # 自訂埠號或資料目錄
 npx reink-weather --port 3000 --data-dir ~/.reink-weather
 
-# Standalone 無伺服器模式一鍵檢測、佈署、同步行程與安全還原（免安裝 Rust）
+# Standalone 無伺服器模式一鍵檢測、佈署（可加 --right-panel forecast-7d 啟用 7 日氣溫曲線）、同步行程與安全還原（免安裝 Rust）
 npx reink-weather standalone preflight --driver kindle --host kindle-usb
 npx reink-weather standalone deploy --driver kindle --host kindle-usb --location tw-taipei-daan
+npx reink-weather standalone deploy --driver kindle --host kindle-usb --location tw-taipei-daan --right-panel forecast-7d
 npx reink-weather standalone sync-schedule --driver kindle --host kindle-usb
 npx reink-weather standalone status --driver kindle --host kindle-usb
 npx reink-weather standalone restore --driver kindle --host kindle-usb

@@ -92,6 +92,9 @@ pnpm standalone:preflight -- --driver kindle --host kindle-usb
 # Kindle 安全常駐（零金鑰 Open-Meteo，預設每 30 分鐘更新、夜間 23:00–07:00 長休眠）
 pnpm standalone:deploy -- --driver kindle --host kindle-usb --location tw-taipei-daan
 
+# 啟用右側（直式為中段）7 日氣溫曲線輔助面板（預設為 summary 重點摘要與提醒）
+pnpm standalone:deploy -- --driver kindle --host kindle-usb --location tw-taipei-daan --right-panel forecast-7d
+
 # Kobo 安全常駐（寫入 .env 之 CWA_API_KEY 升級雙來源融合；加 --build 可自動編譯）
 pnpm standalone:deploy -- --host kobo --build --location tw-taipei-daan --include-cwa-key
 
