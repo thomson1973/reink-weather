@@ -77,7 +77,7 @@ export async function runStartCommand(flags: Record<string, FlagValue>): Promise
   console.log(
     `[reink-weather] 氣象來源：${
       cwaSourceHint
-        ? `CWA + Open-Meteo（雙來源背書模式，授權碼來源：${cwaSourceHint}）`
+        ? `CWA + Open-Meteo（雙來源比對模式，授權碼來源：${cwaSourceHint}）`
         : `Open-Meteo 免金鑰模式（如需台灣氣象署資料，請開啟 ${webUrl} 前往「氣象來源」貼上免費授權碼，免重啟）`
     }`,
   );

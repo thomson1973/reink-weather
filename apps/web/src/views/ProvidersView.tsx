@@ -86,7 +86,7 @@ function ProviderConfigCard({ provider, busy, onUpdate }: ProviderCardProps) {
       return;
     }
     if (!Number.isFinite(parsedWeight) || parsedWeight < 0) {
-      setValidationError('綜合權重必須為大於或等於 0 的數值');
+      setValidationError('來源權重必須為大於或等於 0 的數值');
       return;
     }
     setValidationError(null);
@@ -176,7 +176,7 @@ function ProviderConfigCard({ provider, busy, onUpdate }: ProviderCardProps) {
 
           {needsApiKeySetup ? (
             <Alert severity="warning">
-              尚未設定中央氣象署（CWA）授權碼，目前系統僅以 Open-Meteo 單一來源提供預報。請於下方貼上免費授權碼即可立即啟用台灣官方預報與雙來源融合（免重啟）。
+              尚未設定中央氣象署（CWA）授權碼，目前系統僅以 Open-Meteo 單一來源提供預報。請於下方貼上免費授權碼即可立即啟用氣象署預報與雙來源比對（免重啟）。
             </Alert>
           ) : provider.lastError ? (
             <Alert severity="error" icon={<ErrorIcon fontSize="small" />}>
@@ -319,13 +319,13 @@ function ProviderConfigCard({ provider, busy, onUpdate }: ProviderCardProps) {
                 sx={{ minWidth: 190 }}
               />
               <TextField
-                label="綜合評估權重 (weight)"
+                label="來源權重 (weight)"
                 type="number"
                 size="small"
                 value={weightStr}
                 onChange={(e) => setWeightStr(e.target.value)}
                 slotProps={{ htmlInput: { min: 0, step: 0.1 } }}
-                helperText="多來源加權融合比重（預設 1.0）"
+                helperText="停用主要來源時的加權平均比重；設為 0 則不參與比對（預設 1.0）"
                 disabled={busy}
                 sx={{ minWidth: 190 }}
               />

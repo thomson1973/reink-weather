@@ -319,7 +319,7 @@ export function DefaultLocationsView({
                       </TableCell>
                       <TableCell align="right" sx={{ whiteSpace: 'nowrap' }}>
                         <Stack direction="row" spacing={0.5} sx={{ justifyContent: 'flex-end' }}>
-                          <Tooltip title="於綜合預報檢視此地區">
+                          <Tooltip title="於預報總覽檢視此地區">
                             <IconButton
                               size="small"
                               color="primary"

@@ -533,7 +533,7 @@ export function ScheduleEventsView({
         <DialogTitle>確認刪除行程</DialogTitle>
         <DialogContent>
           <DialogContentText>
-            確定要刪除行程「<strong>{deleteTarget?.title}</strong>」嗎？刪除後綜合預報將不再套用此行程地區。
+            確定要刪除行程「<strong>{deleteTarget?.title}</strong>」嗎？刪除後預報總覽將不再套用此行程地區。
           </DialogContentText>
         </DialogContent>
         <DialogActions>

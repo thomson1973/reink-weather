@@ -370,7 +370,7 @@ export function ForecastDashboardView({
           }
         >
           目前為 <strong>Open-Meteo 免金鑰模式</strong>
-          。若要啟用台灣中央氣象署（CWA）官方預報與雙來源背書融合，可至「氣象來源」直接貼上免費授權碼（免重啟）。
+          。若要啟用台灣中央氣象署（CWA）預報與雙來源比對，可至「氣象來源」直接貼上免費授權碼（免重啟）。
         </Alert>
       )}
 
@@ -529,10 +529,10 @@ export function ForecastDashboardView({
       )}
 
       {forecast.kind === 'error' && (
-        <Alert severity="error">無法取得綜合預報：{forecast.message}</Alert>
+        <Alert severity="error">無法取得預報：{forecast.message}</Alert>
       )}
 
-      {/* 綜合摘要與分時段明細 */}
+      {/* 預報摘要與分時段明細 */}
       {forecast.kind === 'loaded' && (
         <>
           <Card
@@ -560,7 +560,7 @@ export function ForecastDashboardView({
                               forecast.data.summary.focus.startTime,
                               forecast.data.summary.focus.endTime,
                             )}`
-                          : 'API-first 綜合摘要'}
+                          : '預報摘要'}
                       </Typography>
                       <Typography variant="h5">{forecast.data.summary.headline}</Typography>
                     </Box>
@@ -726,7 +726,7 @@ export function ForecastDashboardView({
                     分時段明細（共 {forecast.data.segments.length} 個區段）
                   </Typography>
                   <Typography variant="body2" color="text.secondary">
-                    標示各時段解析來源（行程／預設）、多來源分歧區間與綜合信心度。
+                    標示各時段解析來源（行程／預設）、多來源分歧區間與信心度（來源一致程度）。
                   </Typography>
                 </Box>
 
