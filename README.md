@@ -17,7 +17,7 @@
 <p align="center">
   <img src="./docs/assets/kindle-preview.png" alt="reink-weather 電子紙天氣看板預覽（示範資料）" width="760" />
   <br />
-  <sub>電子紙畫面渲染示意（示範資料）：整合行程跨區切換、<code>smart_day</code> 今日聚焦、CWA + Open-Meteo 分歧標記與無線 RTC 狀態頁尾</sub>
+  <sub>電子紙畫面渲染示意（示範資料）：行程跨區切換、<code>smart_day</code> 今日聚焦與無線 RTC 狀態頁尾</sub>
 </p>
 
 ---
