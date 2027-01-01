@@ -1,6 +1,6 @@
 # Kobo / Kindle Standalone 無伺服器獨立運作指南（ADR-012）
 
-**Standalone 模式**讓除役或閒置的 **Kobo** 與 **Kindle** 閱讀器完全脫離家用主機／樹莓派，**只需連上 Wi-Fi** 即可長期獨立運作：裝置端由**同一支統一靜態編譯的 Rust ARMv7 執行檔**（`devices/eink-standalone`，約 `3.1 MB`）直接抓取氣象預報、執行與伺服器端一致的 ADR-010 背書融合與 `smart_day` 聚焦、透過純 Rust `resvg` 於本機渲染高對比灰階 PNG，再交由 `FBInk` 全刷並進入硬體 RTC 深度休眠。
+**Standalone 模式**讓除役或閒置的 **Kobo** 與 **Kindle** 閱讀器完全脫離家用主機／樹莓派，**只需連上 Wi-Fi** 即可長期獨立運作：裝置端由**同一支統一靜態編譯的 Rust ARMv7 執行檔**（`devices/eink-standalone`，約 `3.1 MB`）直接抓取氣象預報、執行與伺服器端一致的 ADR-010 來源比對與 `smart_day` 聚焦、透過純 Rust `resvg` 於本機渲染高對比灰階 PNG，再交由 `FBInk` 全刷並進入硬體 RTC 深度休眠。
 
 > 雙品牌實體機全閉環實測數據（純電池）：
 > - **Kobo Clara 2E（FW 4.38.23852）**：本機算圖 `~0.95s`、`FBInk` 全刷 `0.15s`、峰值記憶體 `19.7 MiB`、RTC `mem` 深度休眠誤差 `0s`、冷重連 Wi-Fi `8s`、6 秒熱恢復原廠介面。
@@ -12,7 +12,7 @@
 
 ## 1. 特色與安全設計（安全常駐預設模型）
 
-- **零常駐伺服器、零 API Key 即可運作**：預設使用免金鑰的 **Open-Meteo**（支援台灣與全球自訂經緯度）；亦可選擇寫入 `CWA_API_KEY`，自動升級為台灣「CWA 主錨點 + Open-Meteo 背書融合」。
+- **零常駐伺服器、零 API Key 即可運作**：預設使用免金鑰的 **Open-Meteo**（支援台灣與全球自訂經緯度）；亦可選擇寫入 `CWA_API_KEY`，自動改為以 CWA 為主、與 Open-Meteo 比對。
 - **預設「安全常駐模式（重開即回原廠）」**：
   - Kobo 與 Kindle 預設皆以 `installAutostart: false` 佈署，**不安裝開機自啟、不修改開機流程以降低系統風險**——正常情況下長按電源鍵重開機即可回到原廠閱讀器介面。
   - **Kindle 強制鎖定安全常駐**：執行檔、字型與 `config.json` 隔離寫入 `/var/local/reink-weather`（與 USB 隨身碟 `/mnt/us` 分離，保護選填 `CWA_API_KEY`），日誌與旗標放於 `/mnt/us/reink-weather`，**絕不觸碰唯讀 rootfs**，亦不呼叫易造成 PW5 閃退的 `fbink -e`。
@@ -95,7 +95,7 @@ pnpm standalone:deploy -- --driver kindle --host kindle-usb --location tw-taipei
 # 啟用右側（直式為中段）7 日氣溫曲線輔助面板（預設為 summary 重點摘要與提醒）
 pnpm standalone:deploy -- --driver kindle --host kindle-usb --location tw-taipei-daan --right-panel forecast-7d
 
-# Kobo 安全常駐（寫入 .env 之 CWA_API_KEY 升級雙來源融合；加 --build 可自動編譯）
+# Kobo 安全常駐（寫入 .env 之 CWA_API_KEY 啟用雙來源比對；加 --build 可自動編譯）
 pnpm standalone:deploy -- --host kobo --build --location tw-taipei-daan --include-cwa-key
 
 # 海外／非台灣地區（純 Open-Meteo 免金鑰）

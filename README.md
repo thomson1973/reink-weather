@@ -8,9 +8,9 @@
 ![pnpm](https://img.shields.io/badge/pnpm-%3E%3D10-F69220?logo=pnpm&logoColor=white)
 ![E-Ink](https://img.shields.io/badge/E--Ink-Kindle%20%26%20Kobo-222222)
 
-> Give retired e-readers (Kindle, Kobo, and more) a second life as a schedule-aware weather dashboard — powered by multi-source forecast synthesis and confidence scoring.
+> Give retired e-readers (Kindle, Kobo, and more) a second life as a schedule-aware weather dashboard that shows public forecasts and flags when sources disagree.
 
-**reink-weather** 是一套以「**生活節奏**」與「**除役電子紙裝置再利用**」為核心理念打造的 API-first 氣象綜合預報系統。
+**reink-weather** 是一套以「**生活節奏**」與「**除役電子紙裝置再利用**」為核心理念打造的 API-first 電子紙天氣看板。
 
 它整合多個氣象資料來源、依你的日常作息與行程自動切換關注地點與時段，並將預報渲染為高對比灰階電子紙看板——既可由家用主機／樹莓派集中控管多台 Kindle 與 Kobo，也支援 **Kobo & Kindle Standalone 無伺服器獨立運作模式**，讓閒置閱讀器零負擔重獲新生。
 
@@ -27,9 +27,9 @@
 - **生活節奏導向（Smart Day Focus & 行程感知）**
   - 內建 `smart_day` 聚焦邏輯：白天關注今日剩餘時段，晚間（預設 `21:00` 起）自動切換「明日預報」；無行程的深夜時段（預設 `00:00–06:00`）不干擾高低溫與帶傘決策。
   - **行程優先地區解析**：有行程時自動切換行程區域預報，無行程平滑回退至預設地區，涵蓋台灣 22 縣市與 368 鄉鎮市區。
-- **多資料源背書融合與信心指數（ADR-010）**
-  - 整合 **中央氣象署（CWA Open Data）** 與 **Open-Meteo**（免 API Key，支援全球經緯度），採主錨點搭配背書來源交叉比對。
-  - 自動計算信心等級（`high` / `medium` / `low`）、過濾毛毛雨雜訊，並在跨決策線分歧時觸發非對稱保守備傘提醒與分歧標記；單一來源異常時自動降級。
+- **雙來源比對與一致程度標示（ADR-010）**
+  - 整合 **中央氣象署（CWA Open Data）** 與 **Open-Meteo**（免 API Key，支援全球經緯度），氣溫、降雨機率與天氣現象以主要來源（預設為中央氣象署）為準，另一來源用於比對；未設定氣象署授權碼時只顯示 Open-Meteo。
+  - 依兩個來源的一致程度標示 `high` / `medium` / `low`（後台顯示為「信心度」，只有單一來源時固定為 `medium`，不代表預報準確度）、過濾毛毛雨雜訊，並在兩邊對降雨看法明顯不同時標記分歧、提醒備傘；單一來源異常時自動改用另一來源。
 - **多品牌電子紙與三種運作模式（ADR-011 & ADR-012）**
   - **多解析度向量渲染**：純向量 SVG 搭配 `@resvg/resvg-js`（或裝置端純 Rust `resvg`）輸出高對比 8-bit 灰階 PNG，內建 `kindle-pw5`、`kobo-clara-2e`、`kobo-libra-2`、通用 6"/8" 規格與自訂尺寸（`400–3000 px`），自動支援橫／直式旋轉。
   - **可選 7 日氣溫曲線輔助面板**：電子紙右側（直式為中段）輔助面板預設顯示今日／明日重點摘要與提醒（`summary`），亦可依各裝置於網頁後台、渲染參數（`rightPanel=forecast-7d`）或 Standalone CLI（`--right-panel forecast-7d`）切換為**未來 7 日高低溫曲線與溫差帶**（伺服器端 TS 與裝置端 Rust 雙渲染引擎同步支援）。資料優先整合 CWA 1 週鄉鎮預報（`F-D0047`）並自動備援 Open-Meteo 逐日預報，始終鎖定預設地區、不受跨區行程與預報時數干擾，並依嚴格優先序標示每日重點徽章（降雨水滴 `≥50%` 或雨勢 > 低溫冰晶 `≤12°C` > 高溫火焰 `≥35°C`）。
@@ -60,7 +60,7 @@
 reink-weather/
 ├── packages/
 │   ├── shared/              # (@weather/shared) 共用型別、Zod Schema、台灣 368 鄉鎮對照、電子紙裝置規格
-│   ├── core/                # (@weather/core) CWA / Open-Meteo Providers、ADR-010 融合引擎、行程解析
+│   ├── core/                # (@weather/core) CWA / Open-Meteo Providers、ADR-010 來源比對、行程解析
 │   └── cli/                 # (reink-weather) 單一 npm / npx 套件封裝、統一 CLI 與內建預編譯 Standalone 資產
 ├── apps/
 │   ├── api/                 # (@weather/api) Hono REST API、node:sqlite、多解析度 PNG 渲染與多品牌裝置控制
@@ -105,7 +105,7 @@ reink-weather/
 
 3. 打開瀏覽器前往 **`http://localhost:3000`**，即可透過網頁介面設定地區、行程、預覽預報並一鍵佈署 Kindle／Kobo！
 
-> **氣象來源與台灣中央氣象署授權碼**：預設免金鑰即可直接使用 **Open-Meteo**。若要整合台灣中央氣象署官方預報（雙來源背書融合），**無需修改任何設定檔或重啟**——直接在網頁後台前往「**氣象來源**」，點選連結免費取得 [氣象資料開放平臺](https://opendata.cwa.gov.tw/) 授權碼並貼上儲存即可立即生效（Standalone 佈署也會自動沿用）。進階使用者亦可於 `~/.reink-weather/.env`（或目前目錄 `.env`）設定 `CWA_API_KEY`。設定與資料庫均保存在本機 `~/.reink-weather`。
+> **氣象來源與台灣中央氣象署授權碼**：預設免金鑰即可直接使用 **Open-Meteo**。若要整合台灣中央氣象署預報（雙來源比對），**無需修改任何設定檔或重啟**——直接在網頁後台前往「**氣象來源**」，點選連結免費取得 [氣象資料開放平臺](https://opendata.cwa.gov.tw/) 授權碼並貼上儲存即可立即生效（Standalone 佈署也會自動沿用）。進階使用者亦可於 `~/.reink-weather/.env`（或目前目錄 `.env`）設定 `CWA_API_KEY`。設定與資料庫均保存在本機 `~/.reink-weather`。
 
 <details>
 <summary><strong>進階用法：CLI 選項、Standalone 與 Kindle 命令列指令（選用）</strong></summary>
@@ -218,7 +218,9 @@ pnpm standalone:restore -- --driver kindle --host kindle-usb
 
 ## 適用範圍與免責聲明
 
-本專案為個人與社群導向之開源工具，僅於有限之實體裝置與韌體環境（如 Kindle Paperwhite 5、Kobo Clara 2E）完成測試，無法保證適用於所有機型、系統版本或網路環境。部分功能涉及裝置 SSH、系統權限或電源管理操作，使用前請先了解操作內容、做好必要備份並自行評估適用性；另本專案呈現之氣象資訊源自第三方公開資料並經演算法彙整，僅供日常參考。本軟體依 [MIT License](./LICENSE) 以「現況（AS IS）」提供，不附帶任何明示或默示保證。
+本專案為個人與社群導向之開源工具，僅於有限之實體裝置與韌體環境（如 Kindle Paperwhite 5、Kobo Clara 2E）完成測試，無法保證適用於所有機型、系統版本或網路環境。部分功能涉及裝置 SSH、系統權限或電源管理操作，使用前請先了解操作內容、做好必要備份並自行評估適用性；另本專案呈現之氣象資訊源自第三方公開資料，僅供日常參考。本軟體依 [MIT License](./LICENSE) 以「現況（AS IS）」提供，不附帶任何明示或默示保證。
+
+本專案不製作或發布氣象預報，僅顯示使用者自行取得的公開資料，並比對來源是否一致。一致程度不代表預報準確度。氣象預報與警特報請以[中央氣象署](https://www.cwa.gov.tw/)發布為準。本專案供個人或家庭內部使用，若要對外公開顯示，請自行確認相關法規。
 
 ---
 

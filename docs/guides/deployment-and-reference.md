@@ -94,7 +94,7 @@ pnpm start
 | 類別 | 常見變數 | 說明 |
 | --- | --- | --- |
 | **氣象來源** | `CWA_API_KEY`、`CWA_TOWNSHIP_MODE`、`OPEN_METEO_MODEL`、`OPEN_METEO_DRIZZLE_MAX_MM` | CWA 授權碼與預報模式（`3d`/`7d`/`3d+7d`）、Open-Meteo 模型與毛毛雨過濾門檻 |
-| **融合與作息** | `SYNTHESIS_PRIMARY_PROVIDER`、`SYNTHESIS_CONFIDENCE_*`、`SYNTHESIS_TOMORROW_SWITCH_HOUR`、`SYNTHESIS_OVERNIGHT_END_HOUR` | 主錨點、分歧門檻與 `smart_day` 晚間切換（預設 `21`）／深夜排除結束時段（預設 `6`） |
+| **來源比對與作息** | `SYNTHESIS_PRIMARY_PROVIDER`、`SYNTHESIS_CONFIDENCE_*`、`SYNTHESIS_TOMORROW_SWITCH_HOUR`、`SYNTHESIS_OVERNIGHT_END_HOUR` | 主要來源、分歧門檻與 `smart_day` 晚間切換（預設 `21`）／深夜排除結束時段（預設 `6`） |
 | **服務與資料庫** | `HOST`、`PORT`、`CORS_ORIGIN`、`DATABASE_PATH`、`WEB_DIST_DIR`、`SCHEDULE_EVENT_RETENTION_DAYS`、`VITE_API_TARGET` | API 監聽位址、CORS、SQLite 路徑、內建 Web 靜態檔目錄（預設自動偵測 `apps/web/dist`，`false` 停用）、手動自訂行程保留天數（預設 `7`，`0` 停用）與前端開發代理 |
 | **多品牌電子紙控制** | `EINK_CONTROL_ENABLED`、`EINK_ALLOWED_HOSTS`、`EINK_SSH_CONFIG_PATH`、`EINK_SSH_TIMEOUT_MS` | 全域 SSH 控制開關、選填主機白名單（未設或 `*` 時允許自由輸入並讀取 `~/.ssh/config` 建議）、SSH 逾時 |
 | **Kindle 專用／向下相容** | `KINDLE_CONTROL_ENABLED`、`KINDLE_ALLOWED_HOSTS`、`KINDLE_SSH_HOST`、`KINDLE_FBINK_BIN`、`KINDLE_PULL_REMOTE_DIR`、`KINDLE_FONT_PATH` 等 | 既有 Kindle 環境變數與自訂伺服器端 CJK 字型檔路徑（與 `EINK_*` 100% 向下相容） |
@@ -115,7 +115,7 @@ pnpm start
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/default-locations` | 管理預設關注地區與主預設排序 |
 | `GET` / `POST` / `PATCH` / `DELETE` | `/api/schedule-events` | 管理日曆行程（影響預報地區解析） |
 | `GET` / `PATCH` | `/api/providers` | 檢視與調整氣象來源啟停、抓取頻率與權重 |
-| `GET` | `/api/forecast` | 取得綜合預報（支援 `locationId`、`startTime`、`endTime`、`summaryMode`、`includeDaily`、`refresh`） |
+| `GET` | `/api/forecast` | 取得預報（支援 `locationId`、`startTime`、`endTime`、`summaryMode`、`includeDaily`、`refresh`） |
 
 ### 多解析度電子紙渲染
 

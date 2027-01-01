@@ -57,7 +57,7 @@ const NAV_ITEMS: Array<{
 }> = [
   {
     id: 'dashboard',
-    label: '綜合預報',
+    label: '預報總覽',
     subtitle: '摘要與分時明細',
     icon: <WbSunnyIcon fontSize="small" />,
   },
@@ -135,7 +135,7 @@ export function AdminLayout({
         </Box>
         <Box sx={{ minWidth: 0 }}>
           <Typography variant="subtitle1" noWrap sx={{ lineHeight: 1.2 }}>
-            天氣綜合預報
+            天氣看板
           </Typography>
           <Typography variant="caption" color="text.secondary" noWrap sx={{ display: 'block' }}>
             API-first 後台管理
@@ -202,7 +202,7 @@ export function AdminLayout({
           台灣 22 縣市 × 368 鄉鎮市區
         </Typography>
         <Typography variant="caption" color="text.secondary" sx={{ display: 'block' }}>
-          行程優先 × 多來源綜合評估
+          行程優先 × 雙來源比對
         </Typography>
       </Box>
     </Box>

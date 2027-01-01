@@ -112,7 +112,7 @@ const ORIENTATION_LABEL: Record<EinkOrientation, { label: string; shortLabel: st
 const RIGHT_PANEL_LABEL: Record<EinkRightPanelMode, { label: string; description: string }> = {
   summary: {
     label: '重點摘要與提醒',
-    description: '顯示今日／明日綜合結論、溫差與帶傘穿搭建議（預設）',
+    description: '顯示今日／明日重點摘要、溫差與帶傘穿搭建議（預設）',
   },
   'forecast-7d': {
     label: '7 日氣溫曲線',

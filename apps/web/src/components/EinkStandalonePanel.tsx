@@ -1199,7 +1199,7 @@ export function EinkStandalonePanel({
                     onChange={(_, checked) => setIncludeCwaApiKey(checked)}
                   />
                 }
-                label="將 CWA_API_KEY 寫入裝置（開啟＝台灣 CWA + Open-Meteo 雙來源融合；關閉＝免金鑰純 Open-Meteo）"
+                label="將 CWA_API_KEY 寫入裝置（開啟＝台灣 CWA + Open-Meteo 雙來源比對；關閉＝免金鑰純 Open-Meteo）"
               />
               <Collapse in={includeCwaApiKey}>
                 <TextField

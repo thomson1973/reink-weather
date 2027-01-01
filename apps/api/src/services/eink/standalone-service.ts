@@ -1056,7 +1056,7 @@ export class StandaloneDeployService {
           scope: 'host',
           label: '氣象來源與 CWA API Key',
           status: 'pass',
-          detail: '將寫入 CWA_API_KEY（台灣 CWA 主錨點 + Open-Meteo A+B 背書融合；還原時自動抹除）',
+          detail: '將寫入 CWA_API_KEY（以台灣 CWA 為主，與 Open-Meteo 比對；還原時自動抹除）',
         });
       } else {
         checks.push({

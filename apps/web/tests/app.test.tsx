@@ -887,7 +887,7 @@ describe('@weather/web - MUI Admin App', () => {
     expect(await screen.findByText('中央氣象署 CWA Open Data')).toBeInTheDocument();
 
     const intervalInput = screen.getByLabelText('快取更新頻率（分鐘）');
-    const weightInput = screen.getByLabelText('綜合評估權重 (weight)');
+    const weightInput = screen.getByLabelText('來源權重 (weight)');
     fireEvent.change(intervalInput, { target: { value: '45' } });
     fireEvent.change(weightInput, { target: { value: '1.5' } });
     fireEvent.click(screen.getByRole('button', { name: '儲存設定' }));
